@@ -1,11 +1,11 @@
 //! A refresh the user asks for: rewrite a managed skill from its own package, and record the
 //! version that was adopted with it.
 //!
-//! `crates/skills` decides everything about an install and everything about a release check, and
-//! neither half is wired to anything: `installer` says of the real publisher "whoever wires it in
-//! owes it either a worker or a timeout", and `release` says the same of its own seam. This module
-//! is the caller that pays both debts, and it lives here because this is the one crate that depends
-//! on both sides — the same reason `crate::updates` is here and not in `crates/skills`.
+//! `crates/skills` decides everything about an install and everything about a release check, and it
+//! wires neither half to a caller: `installer` says the real publisher waits as long as the program
+//! takes, so a caller owes it a worker or a deadline, and `release` says the same of its own seam.
+//! This module is the caller that pays both debts, and it lives here because this is the one crate
+//! that depends on both sides — the same reason `crate::updates` is here and not in `crates/skills`.
 //!
 //! **Four decisions, and each is a way the obvious version is wrong.**
 //!

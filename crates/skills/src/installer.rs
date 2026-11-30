@@ -44,10 +44,12 @@
 //! which version it is publishing, so guessing one here would be inventing the number the whole
 //! comparison later depends on.
 //!
-//! **The real publisher waits as long as the program takes.** A package that hangs hangs the caller
-//! that waits on it. That is the honest limit of this slice: nothing in the binary calls this yet,
-//! and whoever wires it in owes it either a worker or a timeout. The [`Publisher`] seam is where
-//! that decision goes without touching any of the logic here.
+//! **The real publisher waits as long as the program takes, so a caller owes it a worker or a
+//! deadline.** A package that hangs hangs the caller that waits on it. Both callers in the binary
+//! pay that: `crates/deepnest/src/refresh.rs` enqueues the panel's refresh onto a worker thread
+//! of its own, and `crates/deepnest/src/install.rs` runs it through the same `Spawner` `bash`
+//! uses, with a deadline and a kill. The [`Publisher`] seam is where that decision goes without
+//! touching any of the logic here, which is why this crate keeps no scheduling policy of its own.
 
 use std::fmt;
 use std::io;

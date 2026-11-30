@@ -8,13 +8,14 @@
 //!
 //! **Three decisions, and each is a way the obvious version is wrong.**
 //!
-//! - **The publisher gets a deadline.** `installer`'s own module doc says of the real publisher
-//!   that whoever wires it in "owes it either a worker or a timeout". [`crate::refresh`] paid that
-//!   with a worker thread, because a page must not wait on somebody else's program. A turn is the
-//!   other case: it is waiting anyway, inside a request that has already asked a person a question,
-//!   so the answer here is the other half of the debt — [`SpawnerPublisher`] runs the program
-//!   through the same [`Spawner`] `bash` uses, with a deadline and a kill. A package that hangs
-//!   costs this turn its deadline rather than the connection.
+//! - **The publisher gets a deadline.** `installer`'s own module doc says the real publisher waits
+//!   as long as the program takes, so every caller owes it a worker or a deadline.
+//!   [`crate::refresh`] paid that with a worker thread, because a page must not wait on somebody
+//!   else's program. A turn is the other case: it is waiting anyway, inside a request that has
+//!   already asked a person a question, so the answer here is the other half of the debt —
+//!   [`SpawnerPublisher`] runs the program through the same [`Spawner`] `bash` uses, with a
+//!   deadline and a kill. A package that hangs costs this turn its deadline rather than the
+//!   connection.
 //! - **The fence is asked once, before the publisher runs, and about one path.** The install writes
 //!   `<deepnest home>/skills/<name>/SKILL.md`, which is outside the app: at `workspace-write` the
 //!   call is refused in the policy's own words, plus the mode that would reach it. The state file
