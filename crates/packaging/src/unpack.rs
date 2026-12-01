@@ -31,8 +31,10 @@
 //!   toolchain and 140 MB of text, and a packer's `0755` is the only record of it.
 //!
 //! What this module does **not** do: verify a signature, and decompress from anywhere but a reader
-//! the caller hands it. Where the archive itself comes from — embedded in the binary, or beside it
-//! — is the packer's decision, and it is not made yet.
+//! the caller hands it. Where the archive itself comes from is settled and not this module's
+//! question — `crates/deepnest/build.rs` embeds it in the binary, and
+//! `crates/deepnest/src/payload.rs` hands it here as that reader — so nothing below looks for a
+//! payload on disk.
 
 use std::fmt;
 use std::fs;
