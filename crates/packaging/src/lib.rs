@@ -7,11 +7,12 @@
 //! makes one whole ([`Status::Ready`]), and what an unpack that was killed halfway leaves behind.
 //!
 //! **The contract landed first, then both halves of the archive.** Decompressing the payload needs
-//! the payload, which this build does not carry yet, so [`unpack`] fills a [`Staging`] and calls
-//! [`Staging::adopt`] — the only door into `toolchain/` — and [`pack`] writes the archive that reader
-//! reads. What is still missing is where the archive *comes from* (embedded in the binary or beside
-//! it) and the signature over it; both belong to the release pipeline rather than to this crate's
-//! logic.
+//! the payload, so [`unpack`] fills a [`Staging`] and calls [`Staging::adopt`] — the only door into
+//! `toolchain/` — and [`pack`] writes the archive that reader reads. Where the archive comes
+//! from is settled and not this crate's question: `crates/deepnest/build.rs` embeds it in the
+//! binary from `DEEPNEST_PAYLOAD`, and `crates/deepnest/src/payload.rs` hands it here as a
+//! reader. What is still missing is the signature over it, which belongs to the release pipeline
+//! rather than to this crate's logic.
 //!
 //! [`cc`] is the other half of what a machine needs: the C toolchain deepnest deliberately does not
 //! carry, checked **before the first build** rather than discovered by a compiler halfway through
