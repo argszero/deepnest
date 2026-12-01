@@ -276,7 +276,6 @@ jobs:
           hdiutil create -volname Deepnest -srcfolder dist/stage \
             -ov -format UDZO "$dmg"
           hdiutil verify "$dmg"
-          shasum -a 256 "$dmg" | tee "${dmg}.sha256"
 
       - name: Sign the disk image
         env:
@@ -314,6 +313,16 @@ jobs:
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
           spctl --assess --type open --context context:primary-signature -vv "$dmg"
+
+      # After the signature and the notarization ticket, not before: both rewrite the file, so a
+      # checksum taken when the image is created names bytes nobody can download. That is invisible
+      # while no identity is defined — the signing steps exit early and the file never changes — and
+      # it appears the first time a real identity is present, which is the worst time to find it.
+      - name: Checksum the disk image
+        run: |
+          set -eux
+          dmg="dist/Deepnest-${{ steps.version.outputs.version }}-arm64-mac.dmg"
+          shasum -a 256 "$dmg" | tee "${dmg}.sha256"
 
       - name: Forget the signing certificate
         if: always()
