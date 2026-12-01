@@ -3,9 +3,10 @@ name: macOS bundle
 # What this produces is a bundle, and — when it is dispatched by a tag — a release that carries it.
 #
 # The unsigned path is first-class rather than a degraded mode: a build with no Developer ID produces
-# an ad-hoc-signed `.dmg`, and that download opens after the README's right-click-open step. What it
-# cannot do is pass Gatekeeper unattended, and the summary says which of the two a given run was, so
-# nobody has to infer it from a log.
+# an ad-hoc-signed `.dmg`, and that download opens after the step the README describes — the one in
+# System Settings, because current macOS no longer offers the right-click bypass. What it cannot do is
+# pass Gatekeeper unattended, and the summary says which of the two a given run was, so nobody has to
+# infer it from a log.
 #
 # Three inputs this repository does not hold, and what each one adds:
 #
@@ -177,6 +178,52 @@ jobs:
             dist/Deepnest.app/Contents/Info.plist)
           test "$version" = "${{ steps.version.outputs.version }}"
           echo "bundle reports $version" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The icon is checked the same way: the key is read, then the file it names is looked for.
+          # `v0.1.2` shipped without either one — the Finder drew the generic application icon for an
+          # installed app — and no step here would have said so. A key with no file is the same defect
+          # arriving by a different route, so both halves are asserted rather than the directory
+          # listing.
+          icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' \
+            dist/Deepnest.app/Contents/Info.plist)
+          test -f "dist/Deepnest.app/Contents/Resources/$icon"
+          file "dist/Deepnest.app/Contents/Resources/$icon"
+          echo "bundle carries $icon" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A runner's keychain is empty at the start of every job, so `DEEPNEST_SIGNING_IDENTITY` on its
+      # own signs nothing: `codesign` looks the name up in a keychain, finds no key, and fails. The
+      # certificate arrives base64-encoded because a secret holds text, and it goes into a keychain
+      # that exists for this job only.
+      - name: Import the signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          DEEPNEST_SIGNING_IDENTITY: ${{ secrets.DEEPNEST_SIGNING_IDENTITY }}
+        run: |
+          set -eux
+          if [ -z "${MACOS_CERTIFICATE}" ] || [ -z "${DEEPNEST_SIGNING_IDENTITY}" ]; then
+            echo "no certificate: the bundle stays ad-hoc signed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/deepnest-signing.keychain-db"
+          p12="$RUNNER_TEMP/deepnest-certificate.p12"
+          printf '%s' "${MACOS_CERTIFICATE}" | base64 --decode > "$p12"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          # `-T /usr/bin/codesign` is what lets the tool use the key without a keychain prompt that
+          # would wait forever in CI, and the partition list is the same permission written where
+          # current macOS actually reads it.
+          security import "$p12" -k "$keychain" -P "${MACOS_CERTIFICATE_PASSWORD}" \
+            -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$p12"
+          # The identity has to be readable before the signing step asks for it, or that step's
+          # failure names a missing identity when the real fault is here.
+          security find-identity -v -p codesigning "$keychain" \
+            | grep -F "${DEEPNEST_SIGNING_IDENTITY}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Sign the bundle
         env:
@@ -199,7 +246,7 @@ jobs:
             # this changes what the bundle carries, not who vouches for it.
             codesign --force --sign - dist/Deepnest.app
             codesign --verify --strict --verbose=2 dist/Deepnest.app
-            echo "**unsigned build** — no Developer ID; open it with right-click → Open" \
+            echo "**unsigned build** — no Developer ID; allow it in System Settings → Privacy & Security → Open Anyway" \
               >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -218,7 +265,15 @@ jobs:
         run: |
           set -eux
           dmg="dist/Deepnest-${{ steps.version.outputs.version }}-arm64-mac.dmg"
-          hdiutil create -volname Deepnest -srcfolder dist/Deepnest.app \
+          # Pointing `-srcfolder` at the `.app` puts one item on the volume, and a single item has
+          # nothing to be installed onto: no shortcut to `/Applications` to drag it across, and no
+          # layout to remember because there is nothing to arrange. The staging folder is what gives
+          # the download the shape a macOS disk image is expected to have.
+          rm -rf dist/stage
+          mkdir -p dist/stage
+          cp -R dist/Deepnest.app dist/stage/
+          ln -s /Applications dist/stage/Applications
+          hdiutil create -volname Deepnest -srcfolder dist/stage \
             -ov -format UDZO "$dmg"
           hdiutil verify "$dmg"
           shasum -a 256 "$dmg" | tee "${dmg}.sha256"
@@ -259,6 +314,14 @@ jobs:
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
           spctl --assess --type open --context context:primary-signature -vv "$dmg"
+
+      - name: Forget the signing certificate
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/deepnest-signing.keychain-db"
+          if [ -e "$keychain" ]; then
+            security delete-keychain "$keychain"
+          fi
 
       - name: Upload
         uses: actions/upload-artifact@v4
