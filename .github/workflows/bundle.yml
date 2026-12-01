@@ -105,6 +105,42 @@ jobs:
           payload-tree/bin/rustc --version
           payload-tree/bin/bun --version
 
+      # A runner's keychain is empty at the start of every job, so `DEEPNEST_SIGNING_IDENTITY` on its
+      # own signs nothing: `codesign` looks the name up in a keychain, finds no key, and fails. The
+      # certificate arrives base64-encoded because a secret holds text, and it goes into a keychain
+      # that exists for this job only.
+      - name: Import the signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          DEEPNEST_SIGNING_IDENTITY: ${{ secrets.DEEPNEST_SIGNING_IDENTITY }}
+        run: |
+          set -eux
+          if [ -z "${MACOS_CERTIFICATE}" ] || [ -z "${DEEPNEST_SIGNING_IDENTITY}" ]; then
+            echo "no certificate: the bundle stays ad-hoc signed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/deepnest-signing.keychain-db"
+          p12="$RUNNER_TEMP/deepnest-certificate.p12"
+          printf '%s' "${MACOS_CERTIFICATE}" | base64 --decode > "$p12"
+          security create-keychain -p "" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "" "$keychain"
+          # `-T /usr/bin/codesign` is what lets the tool use the key without a keychain prompt that
+          # would wait forever in CI, and the partition list is the same permission written where
+          # current macOS actually reads it.
+          security import "$p12" -k "$keychain" -P "${MACOS_CERTIFICATE_PASSWORD}" \
+            -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$p12"
+          # The identity has to be readable before the signing step asks for it, or that step's
+          # failure names a missing identity when the real fault is here.
+          security find-identity -v -p codesigning "$keychain" \
+            | grep -F "${DEEPNEST_SIGNING_IDENTITY}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
       # The payload's own executables are signed *before* they are packed, because first-run
       # unpacking does not re-sign anything: an unsigned child process inside a hardened-runtime app
       # is refused, and the failure arrives as a build that cannot find its compiler.
@@ -188,42 +224,6 @@ jobs:
           test -f "dist/Deepnest.app/Contents/Resources/$icon"
           file "dist/Deepnest.app/Contents/Resources/$icon"
           echo "bundle carries $icon" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      # A runner's keychain is empty at the start of every job, so `DEEPNEST_SIGNING_IDENTITY` on its
-      # own signs nothing: `codesign` looks the name up in a keychain, finds no key, and fails. The
-      # certificate arrives base64-encoded because a secret holds text, and it goes into a keychain
-      # that exists for this job only.
-      - name: Import the signing certificate
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          DEEPNEST_SIGNING_IDENTITY: ${{ secrets.DEEPNEST_SIGNING_IDENTITY }}
-        run: |
-          set -eux
-          if [ -z "${MACOS_CERTIFICATE}" ] || [ -z "${DEEPNEST_SIGNING_IDENTITY}" ]; then
-            echo "no certificate: the bundle stays ad-hoc signed" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          keychain="$RUNNER_TEMP/deepnest-signing.keychain-db"
-          p12="$RUNNER_TEMP/deepnest-certificate.p12"
-          printf '%s' "${MACOS_CERTIFICATE}" | base64 --decode > "$p12"
-          security create-keychain -p "" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "" "$keychain"
-          # `-T /usr/bin/codesign` is what lets the tool use the key without a keychain prompt that
-          # would wait forever in CI, and the partition list is the same permission written where
-          # current macOS actually reads it.
-          security import "$p12" -k "$keychain" -P "${MACOS_CERTIFICATE_PASSWORD}" \
-            -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" \
-            $(security list-keychains -d user | tr -d '"')
-          rm -f "$p12"
-          # The identity has to be readable before the signing step asks for it, or that step's
-          # failure names a missing identity when the real fault is here.
-          security find-identity -v -p codesigning "$keychain" \
-            | grep -F "${DEEPNEST_SIGNING_IDENTITY}" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Sign the bundle
         env:
