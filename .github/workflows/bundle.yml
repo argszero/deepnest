@@ -230,6 +230,15 @@ jobs:
           test -f "dist/Deepnest.app/Contents/Resources/$icon"
           file "dist/Deepnest.app/Contents/Resources/$icon"
           echo "bundle carries $icon" | tee -a "$GITHUB_STEP_SUMMARY"
+          # `LSUIElement` is what keeps the Dock quiet, and it is read here rather than trusted:
+          # the process is a server that never connects to the window server, so as a foreground
+          # app it is one the system waits to check in with and never sees finish — the icon
+          # bounces for as long as the run lasts. The key is only honest together with the panel's
+          # quit row, which is the same change.
+          hidden=$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' \
+            dist/Deepnest.app/Contents/Info.plist)
+          test "$hidden" = "true"
+          echo "bundle hides itself from the Dock ($hidden)" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Sign the bundle
         env:
