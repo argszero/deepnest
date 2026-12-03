@@ -4,7 +4,7 @@
 
 一个可执行文件，双击运行，打开浏览器里的一个页面。你说出想要的应用，agent 就在你自己的机器上把它写出来 —— React 前端、Rust 后端、SQLite 存储 —— 边写边刷新。
 
-> **状态：早期，但已经能跑。`v0.1.4` 已发布，覆盖 macOS arm64、Windows x64 与 Linux x64。** [这里下载](https://github.com/argszero/deepnest/releases/latest)，或从源码跑：`cargo run -p deepnest` 会在 `http://127.0.0.1:4270/` 上起服务，在桌面浏览器里打开这张页面，并把控制令牌写到 `~/.deepnest/deepnest.token`。`https` 的模型端点已经能用，证书按本机自己的证书库校验。**这份已发布的构建不是什么：** 它是用 Developer ID 签名的，但还没有公证，所以第一次打开那一份副本时 macOS 会问一次，要你去 **系统设置 → 隐私与安全性** 里放行（[怎么做](#打开-macos-上的构建)）；Windows 的可执行文件完全没有签名，SmartScreen 会问一次；而且 agent 的 shell 工具在 Windows 上还跑不了（[原因](#下载)）。设计、沙箱、工具集、agent 循环、应用生成、控制面板与 skill 加载器都在仓库里，从源码在三个平台上今天都能跑。二进制里嵌着一份工具链载荷，第一次用到时解包；`crates/bundle` 铺出 `.app` 并逐个签里面每个 Mach-O，CI 再把它做成经 `hdiutil verify` 校验的 `.dmg`。
+> **状态：早期，但已经能跑。`v0.1.4` 已发布，覆盖 macOS arm64、Windows x64 与 Linux x64。** [这里下载](https://github.com/argszero/deepnest/releases/latest)，或从源码跑：`cargo run -p deepnest` 会在 `http://127.0.0.1:4270/` 上起服务，在桌面浏览器里打开这张页面，并把控制令牌写到 `~/.deepnest/deepnest.token`。`https` 的模型端点已经能用，证书按本机自己的证书库校验。**这份已发布的构建不是什么：** macOS 那份用 Developer ID 签名并已公证，双击就能打开；Windows 的可执行文件完全没有签名，SmartScreen 会问一次；而且 agent 的 shell 工具在 Windows 上还跑不了（[原因](#下载)）。设计、沙箱、工具集、agent 循环、应用生成、控制面板与 skill 加载器都在仓库里，从源码在三个平台上今天都能跑。二进制里嵌着一份工具链载荷，第一次用到时解包；`crates/bundle` 铺出 `.app` 并逐个签里面每个 Mach-O，CI 再把它做成经 `hdiutil verify` 校验的 `.dmg`。
 
 ---
 
@@ -62,7 +62,7 @@ deepnest 会在第一次编译前检查，缺什么就引导你装什么，而�
 
 | 平台 | 文件 | 它是什么 |
 |---|---|---|
-| macOS arm64 | `Deepnest-0.1.4-arm64-mac.dmg` | Developer ID 签名、未公证 —— 打开之前先读下一节 |
+| macOS arm64 | `Deepnest-0.1.4-arm64-mac.dmg` | Developer ID 签名、已公证 —— 拖进「应用程序」就能打开 |
 | Windows x64 | `Deepnest-0.1.4-x64-windows.exe` | 完全没有签名 —— SmartScreen 会问一次；一个文件，不用安装 |
 | Linux x64 | `Deepnest-0.1.4-x64-linux.tar.gz` | 完全没有签名；用 tar 包是因为只有它能带上可执行位 —— 面向 glibc，不是 musl |
 
@@ -76,15 +76,11 @@ Linux 那份是 tar 包，里面只有一个文件 `deepnest`：解出来就能�
 
 ## 打开 macOS 上的构建
 
-从这里下载到的每个 macOS 构建都用 **Developer ID 签名**，所以 macOS 能告诉你它由谁构建 —— 提示框里给出开发者名字，而不是说无法验证。它还没有**公证**，所以第一次启动时 macOS 仍会先问一次。公证能买到的东西，就是这个构建还没有的那一样。
+打开 `.dmg`，把 `Deepnest.app` 拖到旁边那个 `Applications` 快捷方式上，再从「应用程序」里打开它。这份构建用 **Developer ID 签名并且已公证**，macOS 会拿 Apple 的记录核一遍，两样都找得到，就直接打开。没有要关掉的提示，也不用去系统设置里翻。
 
-这是预期中的，也不是一句可以随手忽略的警告 —— 那正是签名能买到、而这个项目还没有的东西。要打开它，在现在的 macOS 上是这三步：
+Gatekeeper 在这份副本第一次运行时会核对，两样缺一不可：签名说明它是谁构建的，票据说明 Apple 的公证服务扫过它。只有签名没有票据的构建会被拦下，提示说无法验证开发者；两样都没有的构建会被拦下，提示里连开发者都不提。
 
-1. 双击 `Deepnest.app`，出现拒绝提示，点 **完成** 把它关掉。
-2. 打开 **系统设置 → 隐私与安全性**，向下滚到 **安全性** 一节。
-3. 找到写着 `Deepnest.app` 被拦下的那一行，点旁边的 **仍要打开**，再用密码或触控 ID 确认。
-
-右键点这个应用选 **打开** 曾是更短的一条路；现在的 macOS 菜单里已经没有这一项，剩下的是设置里的这一页。macOS 会记住这一份副本的这个决定。已经用 Developer ID 签名并公证过的构建不需要这些步骤，双击即可；发行说明会写明某次下载属于哪一种。
+**如果你下的是 `v0.1.3` 或更早的版本**，那一版是 ad-hoc 签名、没有公证，当前的 macOS 会拒绝它。请下最新版。有些较早的说明里提到的系统设置那条路，对这样一份副本仍然存在 —— 双击、点 **完成** 关掉提示，再去 **系统设置 → 隐私与安全性 → 安全性 → 仍要打开** —— 但那是给这个项目已经不再发布的构建用的绕行办法，而且从 macOS 15 起右键菜单里就没有 **打开** 这一项了。
 
 ## 关于这个名字
 

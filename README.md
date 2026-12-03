@@ -4,7 +4,7 @@
 
 One binary, one double-click, one page in your browser. You describe the app you want; an agent writes it on your own machine — React front end, Rust back end, SQLite storage — and the page reloads while it is being written.
 
-> **Status: early, and it runs. `v0.1.4` is published for macOS arm64, Windows x64 and Linux x64.** [Download it](https://github.com/argszero/deepnest/releases/latest), or run it from source: `cargo run -p deepnest` serves `http://127.0.0.1:4270/`, opens that page in your desktop's browser, and writes its control token to `~/.deepnest/deepnest.token`. A model endpoint over `https` works, verified against this machine's own certificate store. **What the published build is not:** it is signed with a Developer ID but not notarized yet, so macOS asks you to allow the first copy in **System Settings → Privacy & Security** ([how](#opening-a-macos-build)); the Windows executable is signed not at all, so SmartScreen warns once; and the agent's shell tool does not run on Windows yet ([why](#download)). The design, the sandbox, the tool set, the agent loop, the app generator, the control panel and the skill loader are all in the repository, and a source checkout runs on all three platforms today. The binary embeds a toolchain payload and unpacks it on first use, and `crates/bundle` lays out the `.app` and signs every Mach-O in it, which CI turns into a `hdiutil`-verified `.dmg`.
+> **Status: early, and it runs. `v0.1.4` is published for macOS arm64, Windows x64 and Linux x64.** [Download it](https://github.com/argszero/deepnest/releases/latest), or run it from source: `cargo run -p deepnest` serves `http://127.0.0.1:4270/`, opens that page in your desktop's browser, and writes its control token to `~/.deepnest/deepnest.token`. A model endpoint over `https` works, verified against this machine's own certificate store. **What the published build is not:** the macOS download is signed with a Developer ID and notarized, so it opens on a double click, while the Windows executable is signed not at all, so SmartScreen warns once; and the agent's shell tool does not run on Windows yet ([why](#download)). The design, the sandbox, the tool set, the agent loop, the app generator, the control panel and the skill loader are all in the repository, and a source checkout runs on all three platforms today. The binary embeds a toolchain payload and unpacks it on first use, and `crates/bundle` lays out the `.app` and signs every Mach-O in it, which CI turns into a `hdiutil`-verified `.dmg`.
 
 ---
 
@@ -62,7 +62,7 @@ deepnest checks for them before the first build and walks you through installing
 
 | Platform | File | What it is |
 |---|---|---|
-| macOS arm64 | `Deepnest-0.1.4-arm64-mac.dmg` | signed with a Developer ID, not notarized — read the next section before opening it |
+| macOS arm64 | `Deepnest-0.1.4-arm64-mac.dmg` | signed with a Developer ID and notarized — drag it to Applications and open it |
 | Windows x64 | `Deepnest-0.1.4-x64-windows.exe` | not signed at all — SmartScreen asks once; one file, nothing to install |
 | Linux x64 | `Deepnest-0.1.4-x64-linux.tar.gz` | not signed at all; a tarball because that is what carries the executable bit — glibc, not musl |
 
@@ -76,13 +76,11 @@ Every download is built by CI and never from a laptop, and a `v*` tag is what bu
 
 ## Opening a macOS build
 
-Every macOS build published here is **signed with a Developer ID**, so macOS can tell you who built it — the dialog names the developer instead of saying it cannot be verified. It is not **notarized** yet, so macOS still asks before the first launch. That is the one thing notarization buys and this build does not have yet. To open one, on current macOS:
+Open the `.dmg`, drag `Deepnest.app` onto the `Applications` shortcut beside it, and open it from **Applications**. The build is **signed with a Developer ID and notarized**, so macOS checks it against Apple's record, finds both, and opens it. There is no dialog to dismiss and no settings page to visit.
 
-1. Double-click `Deepnest.app`. The refusal appears — dismiss it with **Done**.
-2. Open **System Settings → Privacy & Security**, and scroll down to the **Security** section.
-3. Next to the line saying `Deepnest.app` was blocked, click **Open Anyway**, then confirm with your password or Touch ID.
+Gatekeeper checks a copy the first time it runs, and both halves have to hold: the signature says who built it, and the ticket says Apple's notary service scanned it. A build with the signature alone is refused with a message that says the developer cannot be verified; a build with neither is refused with a message that names no developer at all.
 
-Right-clicking the app and choosing **Open** used to be the shorter path; current macOS no longer puts that item on the menu, and the settings page is what is left. macOS remembers the decision for that copy. A build that has also been notarized needs none of this and opens on a double-click; the release notes say which of the two a given download is.
+**If you downloaded `v0.1.3` or earlier**, that build was ad-hoc signed and not notarized, and current macOS will refuse it. Download the latest release instead. The System Settings path some older instructions mention still exists for such a copy — double-click, dismiss the refusal with **Done**, then **System Settings → Privacy & Security → Security → Open Anyway** — but it is a workaround for a build this project no longer publishes, and right-click → **Open** has not been on the menu since macOS 15.
 
 ## The name
 
