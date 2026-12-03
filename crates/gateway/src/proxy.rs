@@ -1221,16 +1221,39 @@ mod tests {
     #[test]
     fn a_port_nothing_listens_on_is_a_connect_failure_naming_the_port() {
         // Bound and dropped: the port is free, so the connection is refused.
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        //
+        // Free, not reserved. The tests of this binary run as parallel threads, so the number the
+        // kernel just took back is one it is free to hand to whichever of them binds next — the
+        // same window `deepnest_apps` accepts on purpose in `process::allocate`, where it costs an
+        // app one report from the readiness probe. Here it costs a reading: a neighbour that took
+        // the port answers, or fails to answer, instead of refusing, and none of that is the code
+        // under test going wrong. The two are told apart by what came back — only a refusal carries
+        // a port — and a taken one is answered by asking the kernel for another.
+        //
+        // Sixteen, because a taken port is rare enough that the second attempt nearly always ends
+        // it, and a longer run would only delay the report when something really is wrong.
+        let mut answered = String::new();
+        for _ in 0..16 {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            drop(listener);
 
-        let target = Target::new("notes", port);
-        match forward(&target, &get("/app/notes/")) {
-            Err(ForwardError::Connect { port: reported, .. }) => assert_eq!(reported, port),
-            Err(other) => panic!("expected a connect failure, got {other}"),
-            Ok(other) => panic!("expected a connect failure, got {other:?}"),
+            let target = Target::new("notes", port);
+            match forward(&target, &get("/app/notes/")) {
+                Err(ForwardError::Connect { port: reported, .. }) => {
+                    assert_eq!(reported, port);
+                    return;
+                }
+                // The connection happened, so something was listening on this port after all: a
+                // neighbour in this binary took it between the drop above and this connection.
+                Ok(answer) => answered = format!("{answer:?}"),
+                Err(other) => answered = other.to_string(),
+            }
         }
+        panic!(
+            "sixteen ports the kernel handed out were all taken before they could be reached, so \
+             no attempt was made against a free one; the last answered {answered}"
+        );
     }
 
     #[test]
