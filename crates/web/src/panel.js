@@ -21,6 +21,11 @@
   var TOKEN = meta("deepnest-token");
   var PORT = meta("deepnest-port");
 
+  // Where the panel asks the process to stop. A literal here for the same reason the paths below
+  // are literals: this file is served as written, and a constant shared with the server would need
+  // a build step this page does not have.
+  var QUIT = "/api/quit";
+
   var status = document.getElementById("status");
   var firstRun = document.getElementById("first-run");
   var appsBox = document.getElementById("apps");
@@ -615,6 +620,40 @@
       });
   }
 
+  // The only way to stop deepnest from this page. The build hides itself from the Dock, so the
+  // Quit item that would have been the other way is not there, and a browser cannot send the
+  // process a signal. It asks first — a stop runs down every app this process started — and it
+  // says what happened, because the `202` arrives while the server is still up and a page that
+  // simply went quiet would read as a press that did nothing.
+  function bindQuit() {
+    var button = document.getElementById("quit");
+    var note = document.getElementById("quit-note");
+    if (!button) {
+      return;
+    }
+    button.addEventListener("click", function () {
+      if (button.disabled) {
+        return;
+      }
+      if (!window.confirm("Stop deepnest? Every app it started stops with it.")) {
+        return;
+      }
+      button.disabled = true;
+      note.textContent = "Stopping…";
+      api(QUIT, { method: "POST" })
+        .then(function () {
+          note.textContent = "Stopped. This page stops answering; the tab can be closed.";
+        })
+        .catch(function (error) {
+          // The stop did not happen, so the press stays available: a disabled button and a server
+          // that is still running is the state where nothing on this page can be done at all.
+          button.disabled = false;
+          note.textContent = "Could not stop deepnest: " + (error.message || error);
+        });
+    });
+  }
+
+  bindQuit();
   bindOffers();
   refreshUpdates();
 })();

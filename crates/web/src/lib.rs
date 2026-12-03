@@ -530,6 +530,14 @@ const PAGE: &str = r#"<!doctype html>
     </details>
   </section>
 
+  <!-- The way out. The `.app` declares `LSUIElement`, so it has no Dock icon and therefore no Dock
+       Quit item — the reason that key was held off for so long. This row is what replaces the item,
+       and it is the page's only press that cannot be re-run, so it asks before it sends. -->
+  <p class="row quit">
+    <button id="quit" class="btn quiet small" type="button">Quit deepnest</button>
+    <span id="quit-note" class="note"></span>
+  </p>
+
   <p id="status" class="note" role="status" aria-live="polite"></p>
 </main>
 <script src="/panel.js"></script>
@@ -4143,6 +4151,17 @@ mod tests {
         assert!(
             PAGE.contains(r#"<section id="skills-section">"#),
             "the script looks the section up by an id the markup does not have"
+        );
+        // The way out, which the bundle's `LSUIElement` makes load-bearing: with no Dock icon there
+        // is no Quit item, and a page whose button the markup does not carry would be a program
+        // with no way to stop it short of `kill`.
+        assert!(
+            PAGE.contains(r#"id="quit""#),
+            "the page carries no quit control, so a hidden app has no way to be stopped"
+        );
+        assert!(
+            SCRIPT.contains(r#"api(QUIT"#),
+            "the quit button is drawn without anything that sends the request it exists for"
         );
         // Only that section: the dialog had to give up a whole-tab reload because it took the
         // conversation with it, and a half-typed app name is the same loss one page over.

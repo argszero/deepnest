@@ -19,7 +19,7 @@
 //!
 //! - **The keys are the machine's, and the name inside them is escaped.** The plist is written as
 //!   text rather than through a plist library, because what this project needs from XML is one
-//!   `<dict>` of eleven keys and nothing else — but text means escaping, so the version goes through
+//!   `<dict>` of twelve keys and nothing else — but text means escaping, so the version goes through
 //!   it. A `1.0&<beta>` written raw is a plist that fails to parse, and the system's answer to an
 //!   unparseable `Info.plist` is not an error anybody sees: it is a bundle that does not open.
 //! - **A version the system cannot parse is refused here.** `CFBundleShortVersionString` may carry a
@@ -337,6 +337,7 @@ pub fn info_plist(version: &str) -> String {
         ("CFBundleShortVersionString", version),
         ("CFBundleVersion", version),
         ("LSMinimumSystemVersion", MINIMUM_SYSTEM_VERSION),
+        ("LSUIElement", "true"),
     ] {
         plist.push_str(&format!(
             "\t<key>{key}</key>\n\t<string>{}</string>\n",
@@ -517,8 +518,12 @@ mod tests {
         assert!(plist.contains(&format!(
             "<key>LSMinimumSystemVersion</key>\n\t<string>{MINIMUM_SYSTEM_VERSION}</string>"
         )));
-        // A launcher that hid itself from the Dock would be a process with no way to quit it.
-        assert!(!plist.contains("LSUIElement"));
+        // The process is a server that never connects to the window server, so as a foreground app
+        // it is one the system waits to check in with and never sees do it: the Dock bounces an
+        // icon for a launch that does not finish for as long as the run lasts. Hidden instead of
+        // foreground, and the panel carries a quit row because the Dock's Quit item goes with the
+        // icon — the two are one change, and the row is tested where it is served.
+        assert!(plist.contains("<key>LSUIElement</key>\n\t<string>true</string>"));
         assert!(plist.starts_with("<?xml version=\"1.0\""));
         assert!(plist.trim_end().ends_with("</plist>"));
     }

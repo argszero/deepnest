@@ -508,6 +508,12 @@ impl Router {
                 }
                 self.app_action(request)
             }
+            QUIT_PATH => {
+                if !self.authorized(request) {
+                    return Answer::Full(unauthorized());
+                }
+                Answer::Full(self.quit_route(request))
+            }
             other if other.starts_with("/api/") => Answer::Full(if self.authorized(request) {
                 Response::json(404, error_body("no such endpoint"))
             } else {
@@ -948,6 +954,29 @@ impl Router {
     }
 
     /// `GET` and `POST /api/config`, and a refusal naming both for anything else.
+    /// Ask this process to stop, which is what the panel's quit row does.
+    ///
+    /// The answer is `202` and the stop itself belongs to the thread waiting for it
+    /// ([`crate::stop`]): a request that held its connection open until the server was gone would
+    /// be one the browser reports as a failure even though the stop is exactly what it asked for.
+    ///
+    /// `POST` only. A `GET` that stopped the process would be a link, an `<img>` or a prefetcher
+    /// away from stopping it, and this is the one route whose effect cannot be undone by asking
+    /// again.
+    fn quit_route(&self, request: &Request) -> Response {
+        match request.method {
+            Method::Post => {
+                crate::stop::ask();
+                Response::json(202, json!({ "stopping": true }).to_string())
+            }
+            _ => Response::json(
+                405,
+                error_body("deepnest is stopped with POST, and nothing else"),
+            )
+            .header("Allow", "POST"),
+        }
+    }
+
     fn config_route(&self, request: &Request) -> Response {
         match request.method {
             // `HEAD` reads like `GET`: the body is dropped at write time, and the headers are the
@@ -2476,6 +2505,13 @@ pub const SKILL_UPDATES: &str = "/api/skills/updates";
 /// and a test in `crates/web` reads the script back.
 pub const SKILL_REFRESH: &str = "/api/skills/refresh";
 
+/// Where the panel asks this process to stop.
+///
+/// A route rather than a signal, because the panel is this program's whole interface and a browser
+/// cannot send one — and because the `.app` this ships as hides itself from the Dock, so the Quit
+/// item that used to be the way out is not there to press.
+pub const QUIT_PATH: &str = "/api/quit";
+
 /// The body `POST /api/apps/<slug>/escalation` reads: the person's answer, and why when it is no.
 ///
 /// `deny_unknown_fields` for the reason every body here has it: `approved` instead of `approve`
@@ -2895,6 +2931,30 @@ mod tests {
     }
 
     /// A request that carries the token.
+    #[test]
+    fn stopping_needs_the_token_and_a_post() {
+        // A stop cannot be undone by asking again, so both of the ways a page could set one off by
+        // accident are refused: a `POST` carrying no token, and a `GET`, which is what a link, an
+        // `<img>` and a prefetcher all send. The accepted case is the process-wide flag the signal
+        // handlers also set — that is the whole point of the route, and nothing in this binary
+        // waits on it.
+        let router = router();
+        let untokened = parse(&format!(
+            "POST {QUIT_PATH} HTTP/1.1\r\nHost: 127.0.0.1:4270\r\nContent-Length: 0\r\n"
+        ))
+        .unwrap();
+        assert_eq!(router.respond(&untokened).complete().status, 401);
+        assert_eq!(
+            router.respond(&authorized_get(QUIT_PATH)).complete().status,
+            405
+        );
+        assert_eq!(router.respond(&post(QUIT_PATH)).complete().status, 202);
+        assert!(
+            crate::stop::asked(),
+            "the route answered a stop without asking the process to stop"
+        );
+    }
+
     fn authorized_get(path: &str) -> Request {
         parse(&format!(
             "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:4270\r\nauthorization: bearer {}\r\n",
