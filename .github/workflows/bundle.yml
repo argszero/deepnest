@@ -13,9 +13,15 @@ name: macOS bundle
 #   1. `DEEPNEST_SIGNING_IDENTITY` (with its certificate, imported from `MACOS_CERTIFICATE` /
 #      `MACOS_CERTIFICATE_PASSWORD`) — a Developer ID Application identity. Without it, everything is
 #      ad-hoc signed: the app runs where it was built and is refused elsewhere.
-#   2. `MACOS_APPLE_ID`, `MACOS_TEAM_ID`, `MACOS_NOTARY_PASSWORD` — the account, the team and an
-#      app-specific password. With them the `.dmg` is submitted to `notarytool` and stapled; without
-#      them it is not, and the README says what opening the download looks like.
+#   2. A notary credential, in either of the two shapes `notarytool` accepts. With one the `.dmg` is
+#      submitted and stapled; without one it is not, and the README says what opening the download
+#      looks like.
+#
+#      - `MACOS_NOTARY_KEY` (the `.p8` private key, base64-encoded), `MACOS_NOTARY_KEY_ID` and
+#        `MACOS_NOTARY_ISSUER` — an App Store Connect team API key. This is the shape the repository
+#        uses: it belongs to the team rather than to a person, and it needs no app-specific password.
+#      - `MACOS_APPLE_ID`, `MACOS_TEAM_ID` and `MACOS_NOTARY_PASSWORD` — the account, the team and an
+#        app-specific password, for whoever holds that instead.
 #   3. A tag. `on: push: tags: v*` is the release path; a manual dispatch produces the same artifact
 #      and attaches nothing.
 #
@@ -291,25 +297,44 @@ jobs:
             --force "$dmg"
           codesign --verify --strict --verbose=2 "$dmg"
 
-      # Notarization needs all three, and it is skipped as a set rather than one at a time: a
-      # submission with two of them fails with an authentication error that says nothing about which
-      # one is missing.
+      # Either credential is accepted, and each is required as a set rather than one value at a time:
+      # a submission holding two of three fails with an authentication error that says nothing about
+      # which one is missing. The API key is tried first because that is the one the repository holds.
+      #
+      # A notarization ticket is only meaningful on a signed image, so this also needs the identity:
+      # submitting an ad-hoc-signed `.dmg` would be rejected and would say so in a way that points at
+      # the credentials rather than at the signature.
       - name: Notarize the disk image
         env:
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
           APPLE_ID: ${{ secrets.MACOS_APPLE_ID }}
           TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
           NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
           DEEPNEST_SIGNING_IDENTITY: ${{ secrets.DEEPNEST_SIGNING_IDENTITY }}
         run: |
           set -eux
-          if [ -z "${APPLE_ID}" ] || [ -z "${TEAM_ID}" ] || [ -z "${NOTARY_PASSWORD}" ] \
-             || [ -z "${DEEPNEST_SIGNING_IDENTITY}" ]; then
+          dmg="dist/Deepnest-${{ steps.version.outputs.version }}-arm64-mac.dmg"
+          if [ -z "${DEEPNEST_SIGNING_IDENTITY}" ]; then
+            echo "no signing identity: an unsigned image cannot be notarized" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -n "${NOTARY_KEY}" ] && [ -n "${NOTARY_KEY_ID}" ] && [ -n "${NOTARY_ISSUER}" ]; then
+            # A secret holds text, and `--key` wants a path: decode it somewhere this job owns, and
+            # keep it unreadable to anything but this user for the seconds it exists.
+            key="$RUNNER_TEMP/notary-key.p8"
+            printf '%s' "${NOTARY_KEY}" | base64 --decode > "$key"
+            chmod 600 "$key"
+            xcrun notarytool submit "$dmg" --wait \
+              --key "$key" --key-id "${NOTARY_KEY_ID}" --issuer "${NOTARY_ISSUER}"
+          elif [ -n "${APPLE_ID}" ] && [ -n "${TEAM_ID}" ] && [ -n "${NOTARY_PASSWORD}" ]; then
+            xcrun notarytool submit "$dmg" --wait \
+              --apple-id "${APPLE_ID}" --team-id "${TEAM_ID}" --password "${NOTARY_PASSWORD}"
+          else
             echo "no notary credentials: the disk image is not notarized" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          dmg="dist/Deepnest-${{ steps.version.outputs.version }}-arm64-mac.dmg"
-          xcrun notarytool submit "$dmg" --wait \
-            --apple-id "${APPLE_ID}" --team-id "${TEAM_ID}" --password "${NOTARY_PASSWORD}"
           xcrun stapler staple "$dmg"
           xcrun stapler validate "$dmg"
           spctl --assess --type open --context context:primary-signature -vv "$dmg"
@@ -324,13 +349,14 @@ jobs:
           dmg="dist/Deepnest-${{ steps.version.outputs.version }}-arm64-mac.dmg"
           shasum -a 256 "$dmg" | tee "${dmg}.sha256"
 
-      - name: Forget the signing certificate
+      - name: Forget the signing certificate and the notary key
         if: always()
         run: |
           keychain="$RUNNER_TEMP/deepnest-signing.keychain-db"
           if [ -e "$keychain" ]; then
             security delete-keychain "$keychain"
           fi
+          rm -f "$RUNNER_TEMP/notary-key.p8"
 
       - name: Upload
         uses: actions/upload-artifact@v4
