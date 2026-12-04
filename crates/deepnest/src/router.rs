@@ -3826,7 +3826,9 @@ mod tests {
             "{page}"
         );
         assert!(
-            page.contains(r#"<span id="model-value" class="value unset">none yet</span>"#),
+            page.contains(
+                r#"<span id="model-fact" class="fact unset"><code>none yet</code></span>"#
+            ),
             "{page}"
         );
 
@@ -5009,7 +5011,9 @@ mod tests {
         );
         let page = body(&router.respond(&get("/", "127.0.0.1:4270")).complete());
         assert!(
-            page.contains(r#"<span id="model-value" class="value">deepseek-flash</span>"#),
+            page.contains(
+                r#"<span id="model-fact" class="fact"><code>deepseek-flash</code></span>"#
+            ),
             "{page}"
         );
     }
