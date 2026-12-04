@@ -545,10 +545,13 @@
 
   // ---- install what the catalog offers -------------------------------------------------------
 
-  // Those rows arrive in the markup, because the catalog is a file the user edits; this binds the
-  // one press per entry deepnest can fetch. An install and a refresh are one operation on the
-  // server — `installer::install` writes the file either way and says which happened through
-  // `replaced` — so both presses use the queue and the poll above rather than a second of each.
+  // Those rows arrive in the markup, because the catalog is a file the user edits; this draws the
+  // one press per entry, and the press opens the conversation below rather than calling an install
+  // route. An install that ran here could only run what the catalog already describes in full —
+  // `repo`, `install`, `dest` — and the entries that needed anything else were the ones with a
+  // name, a description and a disabled button under a sentence saying deepnest could not fetch it.
+  // Finding out where something comes from is search, judgement and a few commands: that is the
+  // agent's job, so the press is the same press on every row.
   function bindOffers() {
     var rows = document.querySelectorAll("[data-offer]");
     for (var i = 0; i < rows.length; i += 1) {
@@ -560,7 +563,8 @@
     var name = row.getAttribute("data-offer");
     var acts = row.querySelector(".acts") || row;
     var press = button("Install", "btn small", function () {
-      return askRefresh(name, row, press, "Install");
+      agentTopic.textContent = "installing " + name;
+      return agentInstall(name, row);
     });
     acts.appendChild(press);
   }
@@ -619,6 +623,345 @@
         say("Installed, but this page could not be read back: " + (error.message || error), "bad");
       });
   }
+
+  // ---- the conversation an install press opens ------------------------------------------------
+
+  // deepnest's own agent: it belongs to no app, it may write only under the skills root and the
+  // temp directory, and the job it is here for is the one thing a press cannot do — find out where
+  // something comes from and install it. An entry the catalog describes in full could be installed
+  // by a route; an entry that is a name and a description cannot, and those were the entries with
+  // a disabled button and a sentence saying deepnest could not fetch them.
+  //
+  // The shape is the one every other conversation in deepnest has, because a second shape would be
+  // a second thing to learn: the transcript is the canvas, what is written grows in place as it
+  // arrives, the field is under it, and the one line under the field says how the turn is going.
+  // Nothing that is not the agent's words goes in the transcript except a line this page writes
+  // about a turn it could not finish, and that line is tinted so it cannot be read as the agent's.
+  var AGENT = "/api/agent";
+  var AGENT_CANCEL = "/api/agent/cancel";
+  var AGENT_HISTORY = "/api/agent/history";
+  var STREAM = "text/event-stream";
+
+  var agentBox = document.getElementById("agent");
+  var agentLog = document.getElementById("agent-log");
+  var agentForm = document.getElementById("agent-form");
+  var agentText = document.getElementById("agent-text");
+  var agentSend = document.getElementById("agent-send");
+  var agentStop = document.getElementById("agent-stop");
+  var agentState = document.getElementById("agent-state");
+  var agentTopic = document.getElementById("agent-topic");
+  var agentClose = document.getElementById("agent-close");
+
+  // What the DOM does not hold: whether the earlier conversation has been read yet, and whether a
+  // turn is running. Both decide whether a press is the first turn, a second one, or a repeat.
+  var agentRead = false;
+  var agentRunning = false;
+
+  function agentOpen() {
+    agentBox.hidden = false;
+    if (!agentRead) {
+      agentRead = true;
+      agentHistory();
+    }
+    agentText.focus();
+  }
+
+  // One line of the transcript, and the node a streamed answer is written into: a turn appends to
+  // it as the text arrives rather than replacing the line every second.
+  function agentRow(kind, text) {
+    var row = element("div", "agent-row " + kind);
+    var said = element("div", "said", text || "");
+    row.appendChild(said);
+    agentLog.appendChild(row);
+    agentScroll();
+    return said;
+  }
+
+  function agentScroll() {
+    agentLog.scrollTop = agentLog.scrollHeight;
+  }
+
+  // One line, replaced rather than appended: two lines about one turn is a log, and the transcript
+  // is the log.
+  function agentStateLine(text, kind) {
+    agentState.textContent = text || "";
+    agentState.className = "note agent-state" + (kind ? " " + kind : "");
+  }
+
+  // Seconds since the turn began, as the state line says them. A turn is minutes, not milliseconds,
+  // and a reader watching it needs one number that keeps moving.
+  function agentTook(from) {
+    return Math.max(1, Math.round((Date.now() - from) / 1000)) + "s";
+  }
+
+  // A refusal is never a stream: the route answers one before a turn starts. So the reply's own
+  // content type is what decides how it is read, and a `412` arriving as JSON is not mistaken for
+  // an empty stream.
+  function wantsEvents(response) {
+    return (response.headers.get("content-type") || "").indexOf(STREAM) !== -1;
+  }
+
+  // One event: `event: <kind>` and `data: <json>`, ended by a blank line. The kinds this route
+  // writes are `text` for a piece of the answer, then exactly one of `done` or `error` carrying the
+  // whole reply. The same reader the app's dialog uses, because it is the same two routes' shape.
+  function readEvent(block) {
+    var kind = null;
+    var data = "";
+    block.split("\n").forEach(function (line) {
+      if (line.indexOf("event: ") === 0) {
+        kind = line.slice(7);
+      } else if (line.indexOf("data: ") === 0) {
+        data += line.slice(6);
+      }
+    });
+    if (!kind) {
+      return null;
+    }
+    try {
+      return { kind: kind, body: JSON.parse(data) };
+    } catch (error) {
+      // A frame nobody can parse is not worth a line of its own: the turn's own `done`, or the
+      // connection ending, is what says how this went.
+      return null;
+    }
+  }
+
+  function readEvents(response, onText) {
+    var reader = response.body.getReader();
+    var decoder = new TextDecoder();
+    var buffered = "";
+    var reply = null;
+
+    function take(block) {
+      var event = readEvent(block);
+      if (event === null) {
+        return;
+      }
+      if (event.kind === "text" && event.body && typeof event.body.text === "string") {
+        onText(event.body.text);
+      } else if (event.kind === "done" || event.kind === "error") {
+        reply = event.body;
+      }
+    }
+
+    function pump() {
+      return reader.read().then(function (step) {
+        if (step.done) {
+          // A frame the server never finished writing is dropped rather than half-read: half an
+          // answer shown as an answer is worse than none, and the missing reply says so.
+          return reply;
+        }
+        // `stream: true` because a chunk may end inside a multi-byte character.
+        buffered += decoder.decode(step.value, { stream: true });
+        var cut = buffered.indexOf("\n\n");
+        while (cut !== -1) {
+          take(buffered.slice(0, cut));
+          buffered = buffered.slice(cut + 2);
+          cut = buffered.indexOf("\n\n");
+        }
+        return pump();
+      });
+    }
+
+    return pump();
+  }
+
+  // The one request on this page that does not go through `api`: `api` reads the whole body and
+  // parses it as JSON, and this answer is events written while the turn runs.
+  function agentAsk(text, onText) {
+    return fetch(AGENT + "?stream=1", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + TOKEN,
+        "Content-Type": "application/json",
+        Accept: STREAM
+      },
+      mode: "same-origin",
+      cache: "no-store",
+      body: JSON.stringify({ message: text })
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.text().then(function (body) {
+          var said = body;
+          try {
+            var parsed = JSON.parse(body);
+            said = (parsed && (parsed.error || parsed.detail)) || body;
+          } catch (error) {
+            // A body that is not JSON is still the server's sentence about what happened.
+          }
+          var failure = new Error(said || response.status + " " + response.statusText);
+          failure.status = response.status;
+          throw failure;
+        });
+      }
+      if (!wantsEvents(response)) {
+        return response.json().then(function (body) {
+          if (body && typeof body.text === "string" && body.text) {
+            onText(body.text);
+          }
+          return body;
+        });
+      }
+      return readEvents(response, onText);
+    });
+  }
+
+  // One turn, from the message to the line under the field that says how it ended. The turn is the
+  // agent's own: it decides what to search, what to run and when it is done. What this file does is
+  // show the answer as it is written, offer the stop, and re-read the skills section afterwards —
+  // a skill that landed on disk moves out of the offer list, and that section is the server's to
+  // draw, not this file's to patch.
+  function agentTurn(text) {
+    if (agentRunning) {
+      agentStateLine("A turn is already running — stop it or wait for it.", "warn");
+      return Promise.resolve();
+    }
+    agentRunning = true;
+    agentSend.disabled = true;
+    agentStop.disabled = false;
+    agentRow("you", text);
+    var where = agentRow("agent", "");
+
+    var began = Date.now();
+    var timer = window.setInterval(function () {
+      agentStateLine("Working — " + agentTook(began));
+    }, 1000);
+    agentStateLine("Working…");
+
+    function settle() {
+      window.clearInterval(timer);
+      agentRunning = false;
+      agentSend.disabled = false;
+      agentStop.disabled = true;
+    }
+
+    return agentAsk(text, function (piece) {
+        where.appendChild(document.createTextNode(piece));
+        agentScroll();
+      })
+      .then(function (reply) {
+        settle();
+        var outcome = (reply && reply.outcome) || "answered";
+        if (outcome === "cancelled") {
+          agentStateLine("Stopped after " + agentTook(began) + ".", "warn");
+        } else if (outcome === "round_limit") {
+          agentStateLine("The round limit ended this turn after " + agentTook(began) + ".", "warn");
+        } else {
+          agentStateLine("Done in " + agentTook(began) + ".", "good");
+        }
+        return rereadSkills();
+      })
+      .catch(function (error) {
+        settle();
+        // An empty answer row is a hole where the answer should be; a refusal gets a line instead,
+        // and the line is the page's, so it is drawn in the page's colour rather than the agent's.
+        if (!where.textContent) {
+          where.parentNode.remove();
+        }
+        agentPageLine(error);
+      });
+  }
+
+  // A turn that did not run says so where the answer would have been, and says what to do about
+  // it. `412` is the one refusal with a fix on this page: there is no model configured, and the
+  // form that configures one is above — opening it is the whole of what the press can do here.
+  function agentPageLine(error) {
+    var text = String((error && error.message) || error);
+    agentRow("page", text);
+    if (error && error.status === 412) {
+      firstRun.hidden = false;
+      agentStateLine("No model yet — fill in the form above, then press Install again.", "warn");
+      var base = document.getElementById("base-url");
+      if (base) {
+        base.focus();
+      }
+      return;
+    }
+    agentStateLine("That turn did not run: " + text, "bad");
+  }
+
+  // What was already said, so a reloaded page is not a blank conversation. The same file the turn
+  // appends to, in the same `{turns: […]}` shape an app's transcript has — one parse in this file,
+  // whichever conversation it is drawing.
+  function agentHistory() {
+    return api(AGENT_HISTORY)
+      .then(function (body) {
+        var turns = (body && body.turns) || [];
+        for (var i = 0; i < turns.length; i += 1) {
+          var turn = turns[i];
+          if (turn.user) {
+            agentRow("you", turn.user);
+          }
+          var said = turn.said || [];
+          for (var j = 0; j < said.length; j += 1) {
+            agentRow("agent", said[j].text);
+          }
+          if (turn.reply) {
+            agentRow("agent", turn.reply);
+          }
+          // The count, not the calls: a turn that ran nine commands produced nine lines of output
+          // nobody re-reads, and what a reader wants from an old turn is that it did something.
+          if (turn.tools) {
+            agentRow("page", "used " + turn.tools + (turn.tools === 1 ? " tool" : " tools"));
+          }
+        }
+        if (turns.length) {
+          agentStateLine("Read back " + turns.length + (turns.length === 1 ? " turn" : " turns") +
+            " from the conversation on disk.");
+        }
+      })
+      .catch(function (error) {
+        // An unread transcript is not a fault to shout about: the next turn still works, and a
+        // box that said nothing at all would look like one that had lost the conversation.
+        agentStateLine("The earlier conversation could not be read: " + (error.message || error), "warn");
+      });
+  }
+
+  // The press. It says what it wants in the terms the agent is asked to act on — the name, and the
+  // catalog's own line about it — and it does not say *how*: whether that is a clone, a published
+  // installer or something found by searching is the judgement the press is buying.
+  function agentInstall(name, row) {
+    agentOpen();
+    var description = row.querySelector(".ds");
+    var ask = 'Install the skill "' + name + '" so it is available on this machine.';
+    if (description && description.textContent.trim()) {
+      ask += " The catalog describes it as: " + description.textContent.trim();
+    }
+    ask +=
+      " If the catalog does not say where it comes from, find out, install it under the skills" +
+      " root, and check that it loads.";
+    agentText.value = "";
+    return agentTurn(ask);
+  }
+
+  agentForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var text = agentText.value.trim();
+    if (!text) {
+      return;
+    }
+    agentText.value = "";
+    agentTopic.textContent = "";
+    agentTurn(text);
+  });
+
+  agentStop.addEventListener("click", function () {
+    agentStop.disabled = true;
+    agentStateLine("Asking the turn to stop…");
+    // No body: the route takes none, and a page that posted `{}` here is what "pressing stop does
+    // not stop" was once made of.
+    api(AGENT_CANCEL, { method: "POST" })
+      .then(function (answer) {
+        agentStateLine((answer && answer.note) || "Asked the turn to stop.", "warn");
+      })
+      .catch(function (error) {
+        agentStateLine("Could not stop the turn: " + (error.message || error), "bad");
+      });
+  });
+
+  agentClose.addEventListener("click", function () {
+    agentBox.hidden = true;
+  });
 
   // The only way to stop deepnest from this page. The build hides itself from the Dock, so the
   // Quit item that would have been the other way is not there, and a browser cannot send the

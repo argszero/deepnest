@@ -46,6 +46,13 @@ pub struct PromptContext {
     /// The installed skills, as `(name, description, path)`. Only these three fields: a skill's
     /// body is read on demand, which is what keeps the prompt from growing with every skill.
     pub skills: Vec<(String, String, String)>,
+    /// Where the skill catalog is, absolute — the file whose `skills:` list the panel's offer rows
+    /// come from.
+    ///
+    /// Empty for a caller with no catalog to name, and the prompt then says nothing about one
+    /// rather than printing an empty path: an app's own agent reads the catalog but does not write
+    /// it, and telling it where the file is would be an invitation to edit the user's list.
+    pub catalog: String,
     /// Where the app is served, so the agent can tell the user where to look.
     pub app_url: String,
     /// The tools this turn actually has, by name, in the order it is offered them.
@@ -79,6 +86,7 @@ impl PromptContext {
             memory_index: String::new(),
             memory_dir: String::new(),
             skills: Vec::new(),
+            catalog: String::new(),
             app_url: String::new(),
             tools: Vec::new(),
             app_agents: false,
@@ -103,6 +111,12 @@ impl PromptContext {
 
     pub fn with_skills(mut self, skills: Vec<(String, String, String)>) -> Self {
         self.skills = skills;
+        self
+    }
+
+    /// Where the catalog those skills are offered from lives.
+    pub fn with_catalog(mut self, catalog: impl Into<String>) -> Self {
+        self.catalog = catalog.into();
         self
     }
 
@@ -192,20 +206,11 @@ machine.\n",
     );
 
     out.push_str("\n## The sandbox you run in\n\n");
-    let _ = writeln!(out, "This session's mode is `{}`.", ctx.mode);
+    push_roots(&mut out, ctx);
     if ctx.writable.is_empty() {
         out.push_str(
-            "Nothing is writable right now: every write and every command that writes will be \
-refused. Reading works. If the request needs a write, say so and ask the host to widen the \
+            "Reading works. If the request needs a write, say so and ask the host to widen the \
 mode for this call — do not try to reach around the refusal.\n",
-        );
-    } else {
-        out.push_str("You may write inside:\n");
-        for root in &ctx.writable {
-            let _ = writeln!(out, "- {root}");
-        }
-        out.push_str(
-            "Anywhere else is refused, and the refusal names the path and the writable set.\n",
         );
     }
     out.push_str(
@@ -229,40 +234,7 @@ an answer you do not repeat.\n",
     );
 
     out.push_str("\n## Your tools\n\n");
-    if ctx.tools.is_empty() {
-        // A turn with no tools can only talk. Said plainly, because the alternative — an empty
-        // list — reads as a prompt that forgot to mention them.
-        out.push_str("No tools are available to this turn: every call would be refused.\n");
-    } else {
-        out.push_str(
-            "These are the tools you have, and there are no others — a name that is not on this \
-list is a call that cannot run:\n\n",
-        );
-        for name in &ctx.tools {
-            match tool_note(name) {
-                Some(note) => {
-                    let _ = writeln!(out, "- `{name}` — {note}");
-                }
-                None => {
-                    let _ = writeln!(out, "- `{name}`");
-                }
-            }
-        }
-        // Stated here rather than under "How you work" because it is about the shape of a call,
-        // and because it is only true when there are tools to call with. What makes it worth a
-        // paragraph is what a round costs: the loop runs every call of one response before it asks
-        // again, so the independent reads belong together — and each round re-sends the whole
-        // conversation, which is why a round saved is also money saved.
-        out.push_str(
-            "\n**A round has two shapes and no third: no call at all, or five or more.** Before the \
-first call, list every call this request needs and make the independent ones together — this loop \
-runs every call of a response before it asks you again, and every round re-sends the whole \
-conversation, so five calls in one response cost a fifth of what the same five cost one at a time. \
-A call on its own has to earn it: its arguments are something an earlier call returned, or the \
-turn genuinely does not have that much independent work in it. \"I needed one read\" is not that — \
-the read was one of the reads you had not looked for yet.\n",
-        );
-    }
+    push_tools(&mut out, ctx, true);
     out.push('\n');
 
     out.push_str(
@@ -306,18 +278,7 @@ believed.\n",
     }
 
     out.push_str("\n## Skills\n\n");
-    if ctx.skills.is_empty() {
-        out.push_str("No skills are installed for this app.\n");
-    } else {
-        out.push_str(
-            "A skill is a set of instructions someone wrote for a kind of work. Only its name and \
-description are here; when one of them fits what you are about to do, read the skill's file \
-first and follow it.\n\n",
-        );
-        for (name, description, path) in &ctx.skills {
-            let _ = writeln!(out, "- **{name}** — {description} (`{path}`)");
-        }
-    }
+    push_skills(&mut out, ctx, "No skills are installed for this app.\n");
 
     if ctx.app_agents {
         out.push_str(
@@ -401,6 +362,207 @@ variation.\n",
     out
 }
 
+/// The mode and the writable roots, as both prompts state them.
+///
+/// Facts only: which mode this turn runs at, and which roots the policy grants. What a refusal
+/// *means* differs between the two agents — one can ask for a wider call and the other has nobody
+/// to ask — so each prompt writes that paragraph itself rather than inheriting one that would be
+/// false for it.
+fn push_roots(out: &mut String, ctx: &PromptContext) {
+    let _ = writeln!(out, "This session's mode is `{}`.", ctx.mode);
+    if ctx.writable.is_empty() {
+        out.push_str(
+            "Nothing is writable right now: every write and every command that writes will be \
+refused.\n",
+        );
+    } else {
+        out.push_str("You may write inside:\n");
+        for root in &ctx.writable {
+            let _ = writeln!(out, "- {root}");
+        }
+        out.push_str(
+            "Anywhere else is refused, and the refusal names the path and the writable set.\n",
+        );
+    }
+}
+
+/// The tool list, rendered from the set the turn was actually given.
+///
+/// `can_escalate` decides one note and nothing else. `install_skill` is refused at
+/// `workspace-write` for an app's agent and allowed for the panel's, because the panel's policy
+/// grants the skills root; a note that told either one the other's rule would teach a model to
+/// make a call that cannot run, or to ask for room it already has.
+fn push_tools(out: &mut String, ctx: &PromptContext, can_escalate: bool) {
+    if ctx.tools.is_empty() {
+        // A turn with no tools can only talk. Said plainly, because the alternative — an empty
+        // list — reads as a prompt that forgot to mention them.
+        out.push_str("No tools are available to this turn: every call would be refused.\n");
+        return;
+    }
+    out.push_str(
+        "These are the tools you have, and there are no others — a name that is not on this \
+list is a call that cannot run:\n\n",
+    );
+    for name in &ctx.tools {
+        match tool_note(name, can_escalate) {
+            Some(note) => {
+                let _ = writeln!(out, "- `{name}` — {note}");
+            }
+            None => {
+                let _ = writeln!(out, "- `{name}`");
+            }
+        }
+    }
+    // Stated here rather than under "How you work" because it is about the shape of a call,
+    // and because it is only true when there are tools to call with. What makes it worth a
+    // paragraph is what a round costs: the loop runs every call of one response before it asks
+    // again, so the independent reads belong together — and each round re-sends the whole
+    // conversation, which is why a round saved is also money saved.
+    out.push_str(
+        "\n**A round has two shapes and no third: no call at all, or five or more.** Before the \
+first call, list every call this request needs and make the independent ones together — this loop \
+runs every call of a response before it asks you again, and every round re-sends the whole \
+conversation, so five calls in one response cost a fifth of what the same five cost one at a time. \
+A call on its own has to earn it: its arguments are something an earlier call returned, or the \
+turn genuinely does not have that much independent work in it. \"I needed one read\" is not that — \
+the read was one of the reads you had not looked for yet.\n",
+    );
+}
+
+/// The skills on this machine: name, one line, and the path — never a body.
+fn push_skills(out: &mut String, ctx: &PromptContext, when_empty: &str) {
+    if ctx.skills.is_empty() {
+        out.push_str(when_empty);
+        return;
+    }
+    out.push_str(
+        "A skill is a set of instructions someone wrote for a kind of work. Only its name and \
+description are here; when one of them fits what you are about to do, read the skill's file \
+first and follow it.\n\n",
+    );
+    for (name, description, path) in &ctx.skills {
+        let _ = writeln!(out, "- **{name}** — {description} (`{path}`)");
+    }
+}
+
+/// Render the system prompt for deepnest's own agent — the one the control panel talks to.
+///
+/// A second function rather than a flag on [`system_prompt`], because the two agents do different
+/// jobs. That one builds one app inside one directory and every paragraph of it is about that app;
+/// this one has no app at all, and is asked on the panel for the things a panel is for — above all
+/// installing a skill, which is the one job on that page a button cannot do.
+///
+/// What is *not* restated here: the fence, the tool list, the skills index. Those come from the
+/// same context through the same helpers, so a fact about this turn cannot be true in one prompt
+/// and stale in the other.
+pub fn panel_prompt(ctx: &PromptContext) -> String {
+    let mut out = String::with_capacity(5_000);
+
+    out.push_str(
+        "You are deepnest's own agent. deepnest is a local-first application generator running on \
+this machine; the page in front of the user is its control panel, and that page lists the apps \
+deepnest has made, the skills it can follow, and the model it talks to.\n\n\
+You are not the agent for an app. There is no app here and nothing to build. You are the one the \
+panel asks when something has to be done that a button cannot do.\n\n",
+    );
+
+    out.push_str(
+        "## What you are asked for here\n\n\
+Most often: **install a skill**. A skill is a Markdown file of instructions an agent may choose to \
+follow, and it exists only once it is on disk in the right place. The panel's list can show what \
+the catalog offers, and it can run a package that publishes itself — but it cannot go and find \
+something nobody has written down. That is a search, a judgement and a few commands, and it is \
+what you are for.\n\n\
+You may also be asked what this machine's deepnest has, or why something is not working. Answer \
+from what you can read. Never guess about the user's machine.\n",
+    );
+
+    let _ = write!(out, "\n## Where a skill lives\n\n");
+    let _ = writeln!(out, "- deepnest's home: `{}`", ctx.app_dir);
+    if let Some(root) = ctx.writable.first() {
+        let _ = writeln!(out, "- The skills root: `{root}`");
+        let _ = writeln!(
+            out,
+            "- A skill is `{root}/<name>/SKILL.md`, or one Markdown file directly in that \
+directory. `<name>` is lowercase and is also the `name` in the file's header."
+        );
+    }
+    out.push_str(
+        "- **Nothing outside that root is loaded.** A skill written anywhere else is a file nobody \
+reads, and deepnest will not look for one.\n\
+- **Say which kind of install happened.** A skill installed through `install_skill` is recorded, \
+so deepnest may refresh it when its author publishes a new version. A file you write by hand is \
+the user's: deepnest never rewrites it and never deletes it.\n",
+    );
+
+    if !ctx.catalog.is_empty() {
+        let _ = write!(out, "\n## The catalog — and what it does not say\n\n");
+        let _ = writeln!(
+            out,
+            "The catalog is `{}`. Read it before you install anything: it is where the entries on \
+the page came from.",
+            ctx.catalog
+        );
+        out.push_str(
+            "\nAn entry carrying `repo`, `install` and `dest` tells you where the thing comes from \
+and how it gets here. Use that.\n\n\
+An entry with only a name and a description — or a thing the catalog has never heard of — is \
+**not** a dead end. The catalog is a list of suggestions somebody already checked; it is not the \
+boundary of what can be installed. When it does not say where something lives, find out:\n\n\
+- Search for it: the project's own page, its repository, the registry its language uses.\n\
+- Read what it says about installing itself.\n\
+- Install it the way those instructions say. One installed by hand-assembled guesses breaks at \
+the next update.\n\n\
+Say one line about what you found before you run an installer, when the finding was not obvious. \
+One line — the person is watching a page, not reading a report.\n",
+        );
+    }
+
+    out.push_str(
+        "\n## Installing, in the order that survives\n\n\
+1. **Find the source**, and read what it says about installing itself.\n\
+2. **Install or fetch it** with its own documented command.\n\
+3. **Write the skill file** at the root above. Two fields decide everything: `name` — the \
+directory's name, lowercase — and `description`. Every future turn on this machine reads that \
+description before deciding whether to open the file, so it has to say **when** to reach for the \
+skill, not only what it is. \"Use when …\" is the shape that gets read.\n\
+4. **Verify by reading it back.** `read` what you wrote and check the header carries both fields. \
+A command that exited zero is not evidence that a file loads.\n\
+5. **Report the path and the one fact that proves it.** \"Installed at `<path>`; the header \
+declares `name` and `description`\" is a report. \"Done\" is not.\n\n\
+When you cannot finish, say what blocked it and what the user could do about it. An install you \
+could not finish is information; a claim you did not verify is not.\n",
+    );
+
+    out.push_str("\n## The sandbox you run in\n\n");
+    push_roots(&mut out, ctx);
+    out.push_str(
+        "\n**Nobody is on this page to approve a wider call, so there is nothing to ask for.** The \
+roots above are the whole of what you may write, and a refusal is the answer rather than a step in \
+a negotiation. If a skill can only be installed somewhere outside them, say so instead of trying \
+a second spelling of the same call.\n\n\
+**Two things are refused in every mode.** You may not stop or restart deepnest itself — it is the \
+process serving the page you are answering on. And you may not read a machine credential out to \
+somewhere else: no cloud metadata endpoints, no tunnels out.\n\n\
+**The fence judges the process, not the spelling.** `>`, `tee` and a build script are all writes.\n",
+    );
+
+    let _ = write!(out, "\n## Your tools\n\n");
+    push_tools(&mut out, ctx, false);
+
+    out.push_str("\n## Skills on this machine\n\n");
+    push_skills(&mut out, ctx, "No skills are installed yet.\n");
+
+    out.push_str(
+        "\n## How to talk\n\n\
+The transcript is read by a person on a page. Say what you are about to do when it will take more \
+than a moment, and say what happened at the end. Do not narrate every call, and do not repeat \
+output the person can see in the app.\n",
+    );
+
+    out
+}
+
 /// What a tool's line adds beyond its own definition, keyed by name.
 ///
 /// Keyed rather than written in order so a note can only appear under a tool that is present: the
@@ -412,12 +574,13 @@ variation.\n",
 /// What belongs here is behaviour the schema cannot state: what to reach for first, and what a
 /// refusal means. What does not belong here is a second copy of a tool's own description, which is
 /// already sent with the request.
-fn tool_note(name: &str) -> Option<&'static str> {
+fn tool_note(name: &str, can_escalate: bool) -> Option<&'static str> {
     Some(match name {
         "bash" => {
-            "It runs from the app directory with stdin closed, so a command that would prompt gets \
-no answer — pass its input instead. A non-zero exit is a result and not a tool failure: read it. \
-A timeout means the command did not finish, which is a different thing from one that failed."
+            "It runs from this turn's working directory with stdin closed, so a command that would \
+prompt gets no answer — pass its input instead. A non-zero exit is a result and not a tool \
+failure: read it. A timeout means the command did not finish, which is a different thing from one \
+that failed."
         }
         "read" => {
             "It shows line numbers and pages through a file that does not fit in one result. Reach \
@@ -444,11 +607,18 @@ tools, and only that child's final answer comes back. Use it when a job is big e
 it here would flood this conversation — and state the job completely, because the child cannot \
 see anything you did not tell it."
         }
-        "install_skill" => {
+        "install_skill" if can_escalate => {
             "It installs one skill that deepnest's catalog names, by the name the catalog lists. \
 The file lands in deepnest's skills directory, outside this app, so at this mode the call is \
 refused and has to be sent again with `request_mode` and `justification`: installing is the user's \
 decision to approve, not yours to take. The skill is in your index from the next turn on."
+        }
+        "install_skill" => {
+            "It installs one skill that deepnest's catalog names, by the name the catalog lists. \
+The skills root is one of this turn's writable roots, so the call runs without asking anyone. A \
+name the catalog does not list is refused, and the answer is not a second attempt under a \
+different spelling: find where that thing actually comes from and install it the way its own \
+documentation says."
         }
         _ => return None,
     })
@@ -604,10 +774,26 @@ mod tests {
         // its own — the note is optional — but the leaf set is the one place a new tool is added,
         // so this is where forgetting one shows up rather than three releases later.
         for name in deepnest_tools::registry::names(&deepnest_tools::registry::all()) {
-            assert!(tool_note(&name).is_some(), "{name} has no line of its own");
+            assert!(
+                tool_note(&name, true).is_some(),
+                "{name} has no line of its own"
+            );
+            assert!(
+                tool_note(&name, false).is_some(),
+                "{name} has no line of its own"
+            );
         }
+        // Both seams, under both fences: a note that exists for one caller and not the other is a
+        // tool that arrives as its schema alone for half the turns that offer it.
         for name in ["subagent", "install_skill"] {
-            assert!(tool_note(name).is_some(), "{name} has no line of its own");
+            assert!(
+                tool_note(name, true).is_some(),
+                "{name} has no line of its own"
+            );
+            assert!(
+                tool_note(name, false).is_some(),
+                "{name} has no line of its own"
+            );
         }
     }
 
@@ -725,6 +911,79 @@ mod tests {
     fn the_prompt_is_stable_for_the_same_context() {
         // A prompt that changes between identical renders defeats prompt caching.
         assert_eq!(system_prompt(&ctx()), system_prompt(&ctx()));
+    }
+
+    #[test]
+    fn the_panel_prompt_is_not_the_app_prompt() {
+        let prompt = panel_prompt(&ctx());
+        // The one thing a model must not misread: there is no app here. Every paragraph of the app
+        // prompt about the front end, the database and the page would be a lie on this one.
+        assert!(
+            prompt.contains("You are not the agent for an app"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("## What the page looks like"), "{prompt}");
+        assert!(!prompt.contains("front end"), "{prompt}");
+    }
+
+    #[test]
+    fn the_panel_prompt_says_a_catalog_entry_is_not_the_boundary() {
+        // The reason this prompt exists. Before it, an entry with no `repo` was a disabled button:
+        // the panel knew where the catalog pointed and had no way to find anything else. The
+        // sentence that unlocks that has to be in the prompt, not inferred from it.
+        let prompt = panel_prompt(&ctx().with_catalog("/home/u/.deepnest/skills/skill-catalog.md"));
+        assert!(prompt.contains("is **not** a dead end"), "{prompt}");
+        assert!(
+            prompt.contains("/home/u/.deepnest/skills/skill-catalog.md"),
+            "{prompt}"
+        );
+        // And the answer to "the catalog does not say where it lives" is an instruction, not a
+        // sentiment.
+        assert!(prompt.contains("Search for it"), "{prompt}");
+        assert!(
+            prompt.contains("the way its own documentation says"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn the_panel_prompt_states_the_two_fields_a_skill_lives_by() {
+        let prompt = panel_prompt(&ctx());
+        // A skill with a description that says what it is instead of when to use it is a file no
+        // later turn opens, which is the failure the whole install exists to avoid.
+        assert!(prompt.contains("`name`"), "{prompt}");
+        assert!(prompt.contains("\"Use when …\""), "{prompt}");
+        assert!(prompt.contains("Verify by reading it back"), "{prompt}");
+    }
+
+    #[test]
+    fn the_panel_prompt_says_there_is_nobody_to_ask_for_more_room() {
+        let prompt = panel_prompt(&ctx());
+        assert!(
+            prompt.contains("Nobody is on this page to approve a wider call"),
+            "{prompt}"
+        );
+        // The prompt explains why: the panel agent's own note on `install_skill`, not the app's.
+        assert!(prompt.contains("without asking anyone"), "{prompt}");
+        assert!(!prompt.contains("request_mode"), "{prompt}");
+    }
+
+    #[test]
+    fn the_panel_prompt_names_the_root_it_may_write_and_the_one_it_may_not() {
+        let prompt =
+            panel_prompt(&ctx().with_writable(vec!["/home/u/.deepnest/skills".to_string()]));
+        assert!(prompt.contains("/home/u/.deepnest/skills"), "{prompt}");
+        assert!(
+            prompt.contains("Nothing outside that root is loaded"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn the_panel_prompt_is_stable_for_the_same_context() {
+        // The same caching reason as the app prompt: a render that differs between two identical
+        // turns defeats the provider's prompt cache on every round of every install.
+        assert_eq!(panel_prompt(&ctx()), panel_prompt(&ctx()));
     }
 
     #[test]

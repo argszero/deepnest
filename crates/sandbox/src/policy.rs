@@ -79,6 +79,43 @@ impl Policy {
         }
     }
 
+    /// The policy for deepnest's own agent — the one the control panel talks to.
+    ///
+    /// It is not an app, so it has no app directory. The one directory it may write is the user's
+    /// skills root, which is where an install lands and where a skill written by hand has to go to
+    /// be loaded at all; the toolchain and temp roots are [`Policy::for_app`]'s, because installing
+    /// a skill runs somebody else's program and finding one may clone a repository.
+    ///
+    /// The three protected files are the same three, and that is why this is its own constructor
+    /// rather than `from_roots`: this agent writes *inside* the deepnest home, so the config file
+    /// holding the model key, the control token, and the record of which skills are managed now sit
+    /// one directory away from a writable root instead of two. Writing any of them would be a way
+    /// out of the fence, a way onto the control panel, or a way to make an installed skill
+    /// un-updatable — and no mode may do it.
+    pub fn for_home_agent(
+        mode: Mode,
+        deepnest_home: impl AsRef<Path>,
+        temp_root: Option<&Path>,
+    ) -> Self {
+        let home = deepnest_home.as_ref();
+        let temp = match temp_root {
+            Some(path) => path.to_path_buf(),
+            None => std::env::temp_dir(),
+        };
+        Self {
+            mode,
+            app_root: home.join("skills"),
+            toolchain_root: home.join("toolchain"),
+            temp_root: temp,
+            extra_roots: Vec::new(),
+            protected: vec![
+                home.join("config.toml"),
+                home.join("deepnest.token"),
+                home.join("skills").join(".state.json"),
+            ],
+        }
+    }
+
     /// Build from explicit roots — the form tests and the app-lifecycle code use.
     pub fn from_roots(
         mode: Mode,
@@ -293,6 +330,33 @@ mod tests {
         // Canonicalised before it is compared: the path resolves outside the app directory, so
         // spelling it through `..` buys nothing.
         assert!(!policy.is_writable(scratch.home.join("apps/notes/../../skills/x")));
+    }
+
+    /// The panel's own agent is not an app, and its policy is the one place that says so.
+    ///
+    /// Two directions matter and both are here: what it may write (the skills root, because that is
+    /// where an install lands and where a skill written by hand has to go to be loaded at all), and
+    /// what must stay shut now that a writable root sits *inside* the deepnest home — every app's
+    /// source, the three protected files, and the agent's own conversation.
+    #[test]
+    fn the_panel_agents_policy_writes_the_skills_root_and_nothing_else_in_the_home() {
+        let scratch = Scratch::new("home-agent");
+        let policy =
+            Policy::for_home_agent(Mode::WorkspaceWrite, &scratch.home, Some(&scratch.temp));
+
+        assert!(policy.is_writable(scratch.home.join("skills/notes/SKILL.md")));
+        assert!(policy.is_writable(scratch.temp.join("clone/SKILL.md")));
+
+        // Not this agent's business: it has no app, and one app's source changed by the page that
+        // manages all of them is the wrong blast radius.
+        assert!(!policy.is_writable(scratch.home.join("apps/notes/src/app.rs")));
+        // The three files no mode writes, now one directory away from a writable root.
+        assert!(!policy.is_writable(scratch.home.join("config.toml")));
+        assert!(!policy.is_writable(scratch.home.join("deepnest.token")));
+        assert!(!policy.is_writable(scratch.home.join("skills/.state.json")));
+        // And the conversation: the agent reads what it said; rewriting the transcript is how a
+        // turn would erase the evidence of what it did.
+        assert!(!policy.is_writable(scratch.home.join("agent/history.jsonl")));
     }
 
     #[test]

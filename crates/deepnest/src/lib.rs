@@ -37,6 +37,7 @@ pub mod escalation;
 pub mod grant;
 pub mod history;
 pub mod home;
+pub mod homeagent;
 pub mod install;
 pub mod model;
 pub mod open;

@@ -413,7 +413,8 @@ impl Router {
                 400,
                 format!(
                     "{path} takes no request body — send none, or send one to {CONFIG_PATH}, \
-                     {SKILL_REFRESH}, POST /api/apps/<slug>/{} or POST /api/apps/<slug>/{}\n",
+                     {SKILL_REFRESH}, {}, POST /api/apps/<slug>/{} or POST /api/apps/<slug>/{}\n",
+                    crate::homeagent::PATH,
                     chat::ACTION,
                     escalation::ACTION
                 ),
@@ -513,6 +514,27 @@ impl Router {
                     return Answer::Full(unauthorized());
                 }
                 Answer::Full(self.quit_route(request))
+            }
+            // The panel's own agent. Behind the control token like every route that spends the
+            // user's model budget, and for a second reason: what it writes is the skills directory
+            // every app's agent then reads.
+            crate::homeagent::PATH => {
+                if !self.authorized(request) {
+                    return Answer::Full(unauthorized());
+                }
+                self.home_agent(request)
+            }
+            crate::homeagent::CANCEL_PATH => {
+                if !self.authorized(request) {
+                    return Answer::Full(unauthorized());
+                }
+                Answer::Full(self.home_cancel(request))
+            }
+            crate::homeagent::HISTORY_PATH => {
+                if !self.authorized(request) {
+                    return Answer::Full(unauthorized());
+                }
+                Answer::Full(self.home_history(request))
             }
             other if other.starts_with("/api/") => Answer::Full(if self.authorized(request) {
                 Response::json(404, error_body("no such endpoint"))
@@ -2161,6 +2183,166 @@ impl Router {
         }))
     }
 
+    /// The deepnest home this router can reach, when it can reach one.
+    ///
+    /// Derived rather than held as a fourth path field: the panel's agent needs a home and nothing
+    /// else — no supervisor, no builder — and both things that already name it agree about where it
+    /// is. `apps_dir` is `<home>/apps` by construction, and a caller that passed a lifecycle passed
+    /// the home with it, so a second field would be a second answer that could drift from both.
+    fn home(&self) -> Option<PathBuf> {
+        if let Some(lifecycle) = &self.lifecycle {
+            return Some(lifecycle.home.clone());
+        }
+        self.apps_dir
+            .as_ref()
+            .and_then(|dir| dir.parent().map(Path::to_path_buf))
+    }
+
+    /// `POST /api/agent` — one message, answered by deepnest's own agent.
+    ///
+    /// Three refusals come before any turn starts and each names a different next step: a body that
+    /// is not a message, a process with no config file to read, and a config with no model in it
+    /// yet (`412`, because the first-run form on this same page is the fix). The model is read per
+    /// request for the reason [`Router::chat`] reads it per request: `POST /api/config` can change
+    /// the endpoint at any moment, and a model assembled at startup would answer the old one.
+    fn home_agent(&self, request: &Request) -> Answer {
+        if request.method != Method::Post {
+            return Answer::Full(
+                Response::json(
+                    405,
+                    error_body(&format!(
+                        "`{}` takes a message: POST {}",
+                        crate::homeagent::PATH,
+                        crate::homeagent::PATH
+                    )),
+                )
+                .header("Allow", "POST"),
+            );
+        }
+        let ask = match chat::ask_from(&request.body) {
+            Ok(ask) => ask,
+            Err(reason) => return Answer::Full(Response::json(400, error_body(&reason))),
+        };
+        let Some(home) = self.home() else {
+            return Answer::Full(Response::json(
+                503,
+                error_body(
+                    "this process cannot find deepnest's home: it was started without one, so \
+                     there is nowhere for this agent's conversation to live",
+                ),
+            ));
+        };
+        let model = match self.model_for_turn() {
+            Ok(model) => model,
+            Err(response) => return Answer::Full(response),
+        };
+        // Registered before the turn starts, so `POST /api/agent/cancel` on another connection has
+        // something to stop. Dropping the ticket is what takes the turn out of the registry, so a
+        // stop after the answer finds nothing — which is the truth.
+        let ticket = self.turns.begin(crate::homeagent::TURN_KEY);
+        let terms = crate::homeagent::Terms {
+            // No approver, and that is a decision: this page has no approval row to answer one on,
+            // so a widening request registered here would block for the answer timeout and then
+            // fail, having spent a model round. The prompt says a refusal is final instead.
+            approver: None,
+            cancel: ticket.cancellation(),
+        };
+        if !wants_events(request) {
+            let reply = crate::homeagent::answer(model, &home, &ask, &terms);
+            return Answer::Full(Response::json(reply.status, reply.body.to_string()));
+        }
+        // Owned rather than borrowed, because this body runs after the call has returned: the head
+        // is on the wire before the turn starts, which is the whole point of a stream.
+        Answer::Produced(Produced::new(events_head(), move |out| {
+            // Held here rather than in the request: the turn now outlives the call that started it,
+            // and dropping the ticket is what takes it out of the registry a cancel looks in.
+            let _ticket = ticket;
+            let mut unwritable: Option<std::io::Error> = None;
+            let reply = {
+                let mut on_text = |text: &str| {
+                    if unwritable.is_some() {
+                        // The page closed the tab. The turn keeps running — reporting it as
+                        // cancelled would put a stop in the transcript nobody pressed — and the
+                        // writes that follow are skipped rather than retried against a socket that
+                        // is not there.
+                        return;
+                    }
+                    if let Err(error) = write_event(&mut *out, "text", &json!({ "text": text })) {
+                        unwritable = Some(error);
+                    }
+                };
+                crate::homeagent::watched(model, &home, &ask, &terms, &mut on_text)
+            };
+            if let Some(error) = unwritable {
+                return Err(error);
+            }
+            let kind = if reply.status == 200 { "done" } else { "error" };
+            write_event(out, kind, &reply.body)?;
+            out.flush()
+        }))
+    }
+
+    /// `POST /api/agent/cancel` — stop the turn this page started.
+    ///
+    /// The same answer shape as an app's own cancel, so a page that already draws one draws both:
+    /// how many turns were asked, and what stopping actually does.
+    fn home_cancel(&self, request: &Request) -> Response {
+        if request.method != Method::Post {
+            return Response::json(
+                405,
+                error_body(&format!(
+                    "`{}` stops a turn: POST {}",
+                    crate::homeagent::CANCEL_PATH,
+                    crate::homeagent::CANCEL_PATH
+                )),
+            )
+            .header("Allow", "POST");
+        }
+        let stopping = self.turns.stop(crate::homeagent::TURN_KEY);
+        let note = match stopping {
+            0 => "no turn is running on this page".to_string(),
+            1 => "the turn was asked to stop; a command it is running is killed, and a model call \
+                  it is waiting on is abandoned rather than waited out"
+                .to_string(),
+            n => format!(
+                "{n} turns were asked to stop; each has its running command killed, and a model \
+                 call it is waiting on abandoned rather than waited out"
+            ),
+        };
+        Response::json(
+            200,
+            json!({ "stopping": stopping, "note": note }).to_string(),
+        )
+    }
+
+    /// `GET /api/agent/history` — the conversation, oldest turn first.
+    ///
+    /// A `GET` because it writes nothing, and the same body shape an app's transcript has: one
+    /// parse in the page, whether the transcript belongs to an app or to the panel.
+    fn home_history(&self, request: &Request) -> Response {
+        if request.method != Method::Get && request.method != Method::Head {
+            return Response::json(
+                405,
+                error_body(&format!(
+                    "`{}` is read: GET {}",
+                    crate::homeagent::HISTORY_PATH,
+                    crate::homeagent::HISTORY_PATH
+                )),
+            )
+            .header("Allow", "GET");
+        }
+        let Some(home) = self.home() else {
+            return Response::json(
+                503,
+                error_body("this process cannot find deepnest's home, so it has no conversation"),
+            );
+        };
+        Response::json(
+            200,
+            crate::history::body_at(&crate::homeagent::history(&home)),
+        )
+    }
+
     fn health(&self) -> String {
         json!({
             "status": "ok",
@@ -2477,6 +2659,7 @@ fn unauthorized() -> Response {
 fn takes_a_body(path: &str) -> bool {
     path == CONFIG_PATH
         || path == SKILL_REFRESH
+        || path == crate::homeagent::PATH
         || path
             .strip_prefix("/api/apps/")
             .and_then(|rest| rest.split_once('/'))
@@ -2573,6 +2756,12 @@ struct SkillsReport {
 /// The three fields [`Entry::is_installable`] asks for, named one at a time: a hand-edited catalog
 /// that dropped `repo` is told which field, which is the difference between a fixable line and a
 /// mystery. The sentence is the page's, so it says what a person can do rather than what is false.
+/// What the panel's row says about an entry the catalog does not describe in full.
+///
+/// This used to end "so deepnest cannot fetch it — the files are yours to supply", and that was a
+/// sentence about the *catalog* dressed as a sentence about the machine. The panel could not fetch
+/// it; the agent can, by finding out where the thing lives. So the line now says what is missing
+/// and what follows from it — a job for the agent — and the press below it opens that conversation.
 fn not_fetchable(entry: &deepnest_skills::Entry) -> Option<String> {
     if entry.is_installable() {
         return None;
@@ -2588,7 +2777,8 @@ fn not_fetchable(entry: &deepnest_skills::Entry) -> Option<String> {
         missing.push("`dest`");
     }
     Some(format!(
-        "it names no {}, so deepnest cannot fetch it — the files are yours to supply",
+        "it names no {}, so the catalog does not say where it comes from — press Install and the \
+         agent will find out",
         missing.join(", no ")
     ))
 }
@@ -4111,6 +4301,151 @@ mod tests {
         assert_eq!(response.content_type, "application/json");
     }
 
+    // ---- the panel's own agent ----------------------------------------------------------------
+
+    /// A message here is the user's words about their own machine, and the answer quotes what is on
+    /// it: reaching the port is not enough to spend a model call on it.
+    #[test]
+    fn the_panel_agent_needs_the_token_like_every_other_api_route() {
+        let scratch = Scratch::new("panel-agent-token");
+        let router = supervised(&scratch);
+        let payload = r#"{"message":"install baoyu-design"}"#;
+        let wire = format!(
+            "POST {} HTTP/1.1\r\nHost: 127.0.0.1:4270\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+            crate::homeagent::PATH,
+            payload.len()
+        );
+        let mut reader = wire.as_bytes();
+        let request = crate::http::read(&mut reader).unwrap();
+        assert_eq!(router.respond(&request).complete().status, 401);
+
+        // And the conversation is not exempt: it is the same text, read back.
+        let history = parse(&format!(
+            "GET {} HTTP/1.1\r\nHost: 127.0.0.1:4270\r\n",
+            crate::homeagent::HISTORY_PATH
+        ))
+        .unwrap();
+        assert_eq!(router.respond(&history).complete().status, 401);
+    }
+
+    /// No model is a first-run state, and it is reported before a turn starts — including to a page
+    /// that asked for events, because a refusal the page tries to parse as a stream arrives as a
+    /// parse error instead of the sentence that says where the form is.
+    #[test]
+    fn a_panel_turn_says_the_model_is_not_configured_before_it_starts() {
+        let scratch = Scratch::new("panel-agent-first-run");
+        let router = supervised(&scratch).with_config_path(scratch.base.join("config.toml"));
+
+        let mut request = post_body(
+            crate::homeagent::PATH,
+            r#"{"message":"install baoyu-design"}"#,
+        );
+        request
+            .headers
+            .push(("accept".to_string(), "text/event-stream".to_string()));
+
+        let answer = router.respond(&request);
+        assert!(
+            !matches!(answer, Answer::Produced(_)),
+            "a refusal was started as a stream"
+        );
+        let response = answer.complete();
+        assert_eq!(response.status, 412, "{:?}", response);
+        assert!(
+            error_text(&response).contains("POST /api/config"),
+            "{:?}",
+            response
+        );
+        assert_eq!(response.content_type, "application/json");
+    }
+
+    #[test]
+    fn the_panel_agent_route_says_the_method_it_needs() {
+        let scratch = Scratch::new("panel-agent-method");
+        let router = supervised(&scratch);
+        let response = router
+            .respond(
+                &parse(&format!(
+                    "GET {} HTTP/1.1\r\nHost: 127.0.0.1:4270\r\nauthorization: bearer {}\r\n",
+                    crate::homeagent::PATH,
+                    "a".repeat(64)
+                ))
+                .unwrap(),
+            )
+            .complete();
+        assert_eq!(response.status, 405, "{:?}", response);
+        assert!(
+            error_text(&response).contains("takes a message"),
+            "{:?}",
+            response
+        );
+    }
+
+    /// The conversation lives in deepnest's home and not in any app's directory, so a reloaded page
+    /// reads it back from there — in the `{turns: […]}` shape an app's transcript has, which is one
+    /// parse in the page whether the transcript belongs to an app or to the panel.
+    #[test]
+    fn the_panel_conversation_is_read_back_from_the_home_it_lives_in() {
+        let scratch = Scratch::new("panel-agent-history");
+        std::fs::create_dir_all(crate::homeagent::dir(&scratch.base)).unwrap();
+        std::fs::write(
+            crate::homeagent::history(&scratch.base),
+            "{\"type\":\"message\",\"role\":\"user\",\"content\":\"install baoyu-design\",\
+             \"at\":\"2026-12-04T01:00:00Z\"}\n\
+             {\"type\":\"message\",\"role\":\"assistant\",\
+             \"content\":\"Installed it under the skills root.\",\"at\":\"2026-12-04T01:00:04Z\"}\n",
+        )
+        .unwrap();
+
+        let router = supervised(&scratch);
+        let response = router
+            .respond(
+                &parse(&format!(
+                    "GET {} HTTP/1.1\r\nHost: 127.0.0.1:4270\r\nauthorization: bearer {}\r\n",
+                    crate::homeagent::HISTORY_PATH,
+                    "a".repeat(64)
+                ))
+                .unwrap(),
+            )
+            .complete();
+        assert_eq!(response.status, 200, "{:?}", response);
+        let read = body(&response);
+        assert!(read.contains("\"turns\""), "{read}");
+        assert!(read.contains("install baoyu-design"), "{read}");
+        assert!(
+            read.contains("Installed it under the skills root."),
+            "{read}"
+        );
+    }
+
+    /// A stop with nothing running is not a failure: it is the truth about this page, said in the
+    /// same shape an app's cancel answers with. And the route takes no body — a page that posted
+    /// `{}` here is what "pressing stop does not stop" was once made of.
+    #[test]
+    fn a_panel_stop_with_no_turn_running_says_so_and_takes_no_body() {
+        let scratch = Scratch::new("panel-agent-stop");
+        let router = supervised(&scratch);
+
+        let response = router
+            .respond(&post(crate::homeagent::CANCEL_PATH))
+            .complete();
+        assert_eq!(response.status, 200, "{:?}", response);
+        let read = body(&response);
+        assert!(read.contains("\"stopping\":0"), "{read}");
+        assert!(read.contains("no turn is running on this page"), "{read}");
+
+        let with_body = router
+            .respond(&post_body(crate::homeagent::CANCEL_PATH, r#"{}"#))
+            .complete();
+        assert_eq!(with_body.status, 400, "{:?}", with_body);
+        assert!(
+            error_text(&with_body).contains("takes no request body"),
+            "{:?}",
+            with_body
+        );
+    }
+
     #[test]
     fn the_routes_that_read_a_body_are_named_and_every_other_route_refuses_one() {
         let scratch = Scratch::new("chat-body");
@@ -4146,9 +4481,14 @@ mod tests {
             "{:?}",
             start
         );
-        // And it names every route that does read one — three of them. A hint listing two of
-        // three is a hint that sends the caller to a route which will refuse it.
-        for named in [CONFIG_PATH, chat::ACTION, escalation::ACTION] {
+        // And it names every route that does read one — four of them. A hint listing two of four
+        // is a hint that sends the caller to a route which will refuse it.
+        for named in [
+            CONFIG_PATH,
+            crate::homeagent::PATH,
+            chat::ACTION,
+            escalation::ACTION,
+        ] {
             assert!(
                 error_text(&start).contains(named),
                 "the refusal does not name {named}: {:?}",

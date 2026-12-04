@@ -529,6 +529,49 @@ start leaves behind without starting one. Four decisions:
   fact one level up: an entry that vanished without a word is indistinguishable from a catalog that
   never held it.
 
+**The install press opens a conversation, and the agent does the install** (`decided in
+implementation`, 2026-12-04). The press used to run the catalog's installer, which can only do what
+an entry describes in full — `repo`, `install`, `dest` — so an entry that was a name and a
+description got a disabled button under a sentence saying deepnest could not fetch it. That sentence
+was true of the *catalog* and false of the machine: finding out where something comes from is
+search, judgement and a few commands, which is what an agent is for. Every offered row now carries
+the same press, and the press opens deepnest's own agent. Five decisions:
+
+- **One press, one behaviour.** An entry the catalog describes in full could still be installed by a
+  route; giving those rows a different press would make the reader choose which of the page's own
+  controls to trust, and the difference between the two is something the reader cannot see.
+- **deepnest's own agent is not an app's.** `crates/deepnest/src/homeagent.rs` runs one turn on
+  `crates/agent`'s loop with the six leaf tools plus `install_skill`, and with no `subagent` and no
+  `app`: a child agent would bring its own policy question, and the app lifecycle already has routes
+  that drive it, with a better refusal story than a tool would have. Its conversation lives at
+  `<home>/agent/` — beside `apps/` and `skills/` rather than inside either, because the panel is one
+  page however many apps exist, so its conversation is not any one app's to keep or delete.
+- **The fence is the skills root and the temp directory.** `Policy::for_home_agent` grants those two
+  and refuses every app's source, the three files no mode writes, and this agent's own transcript.
+  The narrow fence is what makes handing a shell to a turn whose job is to install somebody else's
+  program safe: an install lands in the one directory that is writable, precisely because that is
+  where an install has to land.
+- **`install_skill` runs without asking.** A person pressed Install, and that press is the consent
+  the escalation prompt exists to obtain. There is also nobody to ask: this page has no approval row,
+  so a widening request registered here would block for the answer timeout and then fail, having
+  spent a model round. `Terms::approver` is `None`, the call is inside the fence, and the prompt says
+  a refusal here is the answer rather than a step to negotiate.
+- **The prompt is not the app prompt.** `panel_prompt` says what this page is for and where a skill
+  lives, and — the paragraph the module exists for — that a catalog entry is a suggestion somebody
+  already checked, not the boundary of what can be installed. Every paragraph of the app prompt
+  about the front end, the database and the page would be a lie here.
+
+Three routes carry it, all behind the control token: `POST /api/agent` takes one message and answers
+as events when the request asks for them, in the shape the app's chat already uses; `GET
+/api/agent/history` answers the same `{turns: […]}` body an app's transcript does; `POST
+/api/agent/cancel` stops the turn through the registry an app's turn is stopped through, under a key
+no slug can spell, so the panel's stop can never stop an app's work. The page reads the reply's
+content type rather than assuming a stream, because a refusal — no model configured is `412` — is
+answered as JSON before a turn starts, and the first-run form that fixes it is on this same page.
+When the turn ends the skills section is read again from the server: a skill that landed on disk
+moves out of the offer list, and that section is a render of what is there, not a sentence this
+script patches.
+
 **The release check has landed, and its request goes through a seam of its own** (`decided in
 implementation`, 2026-10-31). `crates/skills::release` answers "is there a newer release than the
 one on disk?" — one request, one comparison — and `Releases` is the seam the request goes through.

@@ -655,7 +655,7 @@ pub fn watched(
 ///
 /// The sentence is the shape `crates/agent` already gives a subagent's caller, for the same reason:
 /// whoever asked has to know the work is unfinished to decide whether to ask for more of it.
-fn text_of(outcome: &TurnOutcome, words: String) -> String {
+pub(crate) fn text_of(outcome: &TurnOutcome, words: String) -> String {
     let TurnOutcome::RoundLimit { rounds, .. } = outcome else {
         return words;
     };
@@ -674,7 +674,7 @@ fn text_of(outcome: &TurnOutcome, words: String) -> String {
 
 /// A provider's refusal is an answer about the content, not this server's failure: the user's next
 /// move is to change what they asked, and a `5xx` would suggest retrying the same text would work.
-fn status_for(error: &AgentError) -> u16 {
+pub(crate) fn status_for(error: &AgentError) -> u16 {
     match error {
         AgentError::Refused { .. } => 422,
         AgentError::Model { .. } => 502,
