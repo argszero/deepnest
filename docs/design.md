@@ -504,13 +504,14 @@ with "the catalog names no skill called ...", and the two entries the binary shi
 inside the binary. `prepare` is a function rather than two lines in `main` so a test can ask what a
 start leaves behind without starting one. Four decisions:
 
-- **The panel lists what the catalog offers and this home does not have**, with one install press per
-  entry deepnest can fetch. A catalog whose entries nobody is shown has only the loader's one line to
-  recommend them with, and the loader's line is a sentence, not an action.
-- **An entry deepnest cannot fetch says which field is missing, and gets no press.** `repo`,
-  `install` and `dest` are named one at a time, so a hand-edited catalog that dropped one is a
-  fixable line rather than a mystery; a press there could only run something the entry never
-  described.
+- **The panel lists what the catalog offers and this home does not have**, with one press per entry.
+  A catalog whose entries nobody is shown has only the loader's one line to recommend them with, and
+  the loader's line is a sentence, not an action. (What that press does has changed since; the
+  paragraph below on the panel's own agent is the current answer.)
+- **An entry the catalog cannot fetch says which field is missing.** `repo`, `install` and `dest`
+  are named one at a time, so a hand-edited catalog that dropped one is a fixable line rather than a
+  mystery. A press there, at the time, could only run something the entry never described — which is
+  why the row had none, and why the panel needed an agent before that row could have one.
 - **The offered rows are rendered by the server, like the installed ones**, because the catalog is a
   file the user edits; only the press is the script's, since a button without a script would be a
   claim the page cannot keep. An install and a refresh are one operation on the server —
