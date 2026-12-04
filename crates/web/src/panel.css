@@ -212,42 +212,61 @@ body {
   container-name: panel;
 }
 
+/* ---- the page ----------------------------------------------------------------------------- */
+
+/* Five sizes, one rhythm, one border system. The page is a document about a machine: a band that
+ * says what this is, then one zone per question, and each zone made of objects rather than rows of
+ * buttons. Nothing on it is a box inside a box inside a box. */
 .sheet {
-  max-width: 46rem;
+  max-width: 52rem;
   margin: 0 auto;
 }
 
-/* ---- the brand, and the one line that says what state this is ------------------------------ */
+/* ---- one band ----------------------------------------------------------------------------- */
 
-.brand {
+/* The four things that used to be four separate blocks — brand, state line, model row, quit — are
+ * one band. A reader gets "what is this, where does it answer, is it ready, what do I have" from a
+ * single glance at a single line, and it costs one border instead of four. */
+.band {
+  display: flex;
+  align-items: center;
+  gap: var(--dn-space-l);
+  flex-wrap: wrap;
+  margin: 0 0 var(--dn-space-4xl);
+  padding: 0 0 var(--dn-space-3xl);
+  border-bottom: 1px solid var(--dn-line);
+}
+
+.band-id {
   display: flex;
   align-items: baseline;
   gap: var(--dn-space-s);
-  margin: 0 0 var(--dn-space-m);
 }
 
-.brand h1 {
+.band h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   line-height: var(--dn-leading-tight);
   letter-spacing: -0.02em;
   color: var(--dn-ink-strong);
 }
 
-.brand .tag {
-  font-size: var(--dn-text-meta);
+.band .addr code {
+  padding: 0;
+  background: none;
+  font: var(--dn-text-meta) / var(--dn-leading-solid) var(--dn-mono);
   color: var(--dn-ink-4);
 }
 
-/* Four facts on one line, where three sentences used to be. It answers "is it ready, and what do
- * I have" without the reader assembling it from prose. */
+/* The facts line, and the reason it is written as facts rather than as sentences: each one is a
+ * thing a reader checks, and a sentence makes them read four times to find one. */
 .ready {
   display: flex;
   align-items: center;
   gap: var(--dn-space-xs);
   flex-wrap: wrap;
-  margin: 0 0 var(--dn-space-4xl);
+  margin: 0;
   font-size: var(--dn-text-body);
   color: var(--dn-ink-2);
 }
@@ -282,6 +301,14 @@ body {
   color: var(--dn-ink-5);
 }
 
+code {
+  padding: 0.1em 0.35em;
+  border-radius: var(--dn-radius-s);
+  background: var(--dn-code-ground);
+  color: var(--dn-ink-1);
+  overflow-wrap: anywhere;
+}
+
 .fact code,
 code {
   font: var(--dn-text-body) / var(--dn-leading-solid) var(--dn-mono);
@@ -289,46 +316,33 @@ code {
 
 .fact code {
   color: var(--dn-ink-2);
+  background: none;
+  padding: 0;
 }
 
-/* ---- the model: a state, not a form ------------------------------------------------------- */
-
-/* A form standing permanently open on a page you look at every day is a page that asks a question
- * it already knows the answer to. The form is behind the button now; the answer is the row. */
-.model {
-  display: flex;
-  align-items: center;
-  gap: var(--dn-space-xs);
-  padding: var(--dn-space-s) var(--dn-space-m);
-  margin: 0 0 var(--dn-space-4xl);
-  border: 1px solid var(--dn-line);
-  border-radius: var(--dn-radius-l);
-  background: var(--dn-surface);
-}
-
-.model .label {
-  font-size: var(--dn-text-body);
-  color: var(--dn-ink-3);
-}
-
-.model .value {
-  font: var(--dn-text-body) / var(--dn-leading-solid) var(--dn-mono);
-  color: var(--dn-ink);
-}
-
-.model .value.unset {
+/* No model configured is the one fact on this line that is somebody's to-do, so it is the one that
+ * is not grey. */
+.fact.unset code {
   color: var(--dn-warn-ink);
 }
 
-.model .spacer {
-  flex: 1;
+.band-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--dn-space-xs);
+  margin-left: auto;
+}
+
+.band-acts .note {
+  font-size: var(--dn-text-meta);
+  color: var(--dn-ink-4);
 }
 
 /* ---- controls ----------------------------------------------------------------------------- */
 
 .btn {
   font: 500 var(--dn-text-body) / var(--dn-leading-solid) var(--dn-sans);
-  padding: 7px 12px;
+  padding: 6px 11px;
   border: 1px solid var(--dn-line-strong);
   border-radius: var(--dn-radius-m);
   background: transparent;
@@ -351,8 +365,7 @@ code {
  * this was, the word `Open` on a stopped app sat at 2.2:1 in the light scheme — technically allowed,
  * since inactive controls are exempt from the contrast floor, but the row then has a hole where its
  * first control should be, and a hole is what sends someone hunting for another way in. At `0.65`
- * the same label reads at 3.4:1 light and 4.0:1 dark: plainly quieter than the verbs beside it,
- * plainly still a word. */
+ * the same label reads at 3.4:1 light and 4.0:1 dark. */
 .btn:disabled {
   opacity: 0.65;
   cursor: default;
@@ -368,27 +381,14 @@ code {
 .btn.quiet {
   border-color: transparent;
   color: var(--dn-ink-2);
-  padding: 6px 8px;
+  padding: 5px 7px;
 }
 
 .btn.small {
   font-size: var(--dn-text-body);
-  padding: 5px 9px;
+  padding: 4px 8px;
 }
 
-/* `Open` keeps one position in the row across every state. When the app is not running it is a
- * span rather than a link, so it is styled as a disabled-looking label with the same footprint —
- * and still present, because hiding the door because the room is dark is how the gateway becomes
- * the only way to find out. */
-.btn.off {
-  border-color: var(--dn-line);
-  color: var(--dn-ink-3);
-  cursor: default;
-}
-
-/* The one button on this page whose press cannot be undone. Coloured rather than emphasised: a
- * filled red button would make the most destructive action the one the eye lands on first, and the
- * page's job is to make the app list readable, not to invite this. */
 .btn.danger {
   color: var(--dn-bad);
 }
@@ -428,235 +428,309 @@ input:focus-visible {
   flex-wrap: wrap;
 }
 
-/* The button that submits a form sits below its last field. It used to be a `style` attribute,
- * which the policy now blocks. */
 .row.submit {
   margin-top: var(--dn-space-3xl);
 }
 
-/* ---- section heads ------------------------------------------------------------------------ */
+/* ---- a zone: one question, a heading, and its objects ------------------------------------- */
 
-.sec-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--dn-space-xs);
-  margin: var(--dn-space-4xl) 0 var(--dn-space-s);
+.zone {
+  margin: 0 0 var(--dn-space-4xl);
 }
 
-.sec-head h2 {
+.zone-head {
+  display: flex;
+  align-items: center;
+  gap: var(--dn-space-s);
+  margin: 0 0 var(--dn-space-s);
+}
+
+.zone-head h2 {
   margin: 0;
-  font-size: var(--dn-text-ui);
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--dn-ink);
-}
-
-.sec-head .count {
-  font: var(--dn-text-meta) / var(--dn-leading-solid) var(--dn-mono);
-  color: var(--dn-ink-4);
-}
-
-/* ---- a box of rows ------------------------------------------------------------------------ */
-
-/* One border around the list, one line between rows. A card per row with five equal-weight
- * buttons made the page a wall of identical buttons; a list makes it scannable. */
-.box {
-  border: 1px solid var(--dn-line);
-  border-radius: var(--dn-radius-l);
-  background: var(--dn-surface);
-  overflow: hidden;
-}
-
-.box > :first-child {
-  border-top: 0;
-}
-
-/* ---- an app row --------------------------------------------------------------------------- */
-
-/* Three columns on a wide page: what it is, what state it is in, what may be done to it. The state
- * and the verbs are `auto`, so the name column absorbs every spare pixel and the row never
- * re-flows between a long name and a short one. */
-.app-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: var(--dn-space-4xl);
-  padding: var(--dn-space-s) var(--dn-space-m);
-  border-top: 1px solid var(--dn-line-soft);
-}
-
-.app-row.broken {
-  background: var(--dn-bad-tint);
-}
-
-.who {
-  min-width: 0;
-}
-
-.who .name {
-  display: flex;
-  align-items: center;
-  gap: var(--dn-space-xs);
   font-size: var(--dn-text-title);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--dn-ink);
 }
 
-/* Where the app lives, and which template built it. The path is the only thing on this row a
- * person needs to copy, so it wraps instead of being cut — "todo …" is a path nobody can use. */
-.who .meta {
-  margin-top: 2px;
-  font: var(--dn-text-meta) / var(--dn-leading) var(--dn-mono);
-  color: var(--dn-ink-4);
-  overflow-wrap: anywhere;
+.zone-head .spacer {
+  flex: 1;
 }
 
-.who .arch {
-  color: var(--dn-ink-5);
-}
-
-/* A failed app says why on its own row: that reason is the one fact deciding whether the next
- * press is Start or a look at the log. */
-.who .reason {
-  margin-top: 2px;
-  font-size: var(--dn-text-body);
-  color: var(--dn-bad);
-  overflow-wrap: anywhere;
-}
-
-/* The state, as a claim about a process rather than a label on a card. Drawn only when the listing
- * could ask a supervisor, so its absence means "nobody could say" — never "stopped". */
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  justify-self: start;
-  padding: 4px 8px;
-  border: 1px solid var(--dn-line-strong);
-  border-radius: var(--dn-radius-pill);
+/* A count is a number beside a name, in the mono the page uses for machine facts, so it reads as
+ * evidence rather than as part of the title. */
+.tally {
   font: var(--dn-text-meta) / var(--dn-leading-solid) var(--dn-mono);
-  color: var(--dn-ink-2);
-  white-space: nowrap;
+  color: var(--dn-ink-4);
 }
 
-.chip .pip {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--dn-radius-pill);
-  background: var(--dn-ink-4);
+.zone-foot {
+  padding: var(--dn-space-m) var(--dn-space-m) 0;
+  border-top: 1px solid var(--dn-line-soft);
+  margin-top: var(--dn-space-m);
 }
 
-.chip.running {
-  border-color: var(--dn-ok-edge);
-  color: var(--dn-ok);
+.zone-foot .note {
+  margin: 0 0 var(--dn-space-s);
 }
 
-.chip.running .pip {
-  background: var(--dn-ok);
+.zone-foot .note:last-child {
+  margin-bottom: 0;
 }
 
-.chip.failed {
-  border-color: var(--dn-bad-edge);
-  color: var(--dn-bad);
+/* ---- an app is an object, not a row of buttons -------------------------------------------- */
+
+/* Collapsed it is one line: what it is, what state it is in, and the single press that state
+ * allows. Everything else about the app lives inside it, which is why a list of nine apps is nine
+ * lines and not thirty-six buttons. */
+#apps {
+  border: 1px solid var(--dn-line);
+  border-radius: var(--dn-radius-l);
+  background: var(--dn-surface);
+  overflow: hidden;
 }
 
-.chip.failed .pip {
-  background: var(--dn-bad);
-}
-
-.verbs {
-  display: flex;
-  align-items: center;
-  gap: var(--dn-space-2xs);
-}
-
-/* ---- the row that adds a row -------------------------------------------------------------- */
-
-.add-row {
+.app {
   border-top: 1px solid var(--dn-line-soft);
 }
 
-.add-row > summary {
+#apps > .app:first-child {
+  border-top: 0;
+}
+
+/* Failure is said with the object's own ground, in the page's bad tint, and with the reason on the
+ * line — not by turning the whole list red. */
+.app.broken {
+  background: var(--dn-bad-tint);
+}
+
+.app-line {
+  display: grid;
+  /* Name, state, what it is, what may be pressed — and only the third of those grows. An `auto`
+   * column there sized itself to the longest path, which took the width from the name and the
+   * badge and left them drawn on top of the next row. */
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--dn-space-4xl);
   padding: var(--dn-space-s) var(--dn-space-m);
-  font-size: var(--dn-text-body);
-  color: var(--dn-ink-4);
-  cursor: pointer;
-  list-style: none;
 }
 
-.add-row > summary::-webkit-details-marker {
-  display: none;
-}
-
-.add-row > summary:hover {
-  color: var(--dn-ink-2);
-}
-
-.add-row[open] > summary {
-  border-bottom: 1px solid var(--dn-line-soft);
-}
-
-.add-row form {
-  padding: var(--dn-space-s) var(--dn-space-m) var(--dn-space-m);
-}
-
-/* ---- skills: one line until you ask for the rest ------------------------------------------- */
-
-/* Skills are read once a month; the prose explaining them belongs behind the disclosure, not above
- * a list you look at daily. */
-.skill-sum {
+/* The name is the press that opens the object. A caret alone would be a 6 px target for the whole
+ * app, and the thing a reader wants to press is the app. */
+.app-toggle {
   display: flex;
   align-items: center;
-  gap: var(--dn-space-xs);
-  padding: var(--dn-space-s) var(--dn-space-m);
+  gap: var(--dn-space-s);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  list-style: none;
 }
 
-.skill-sum::-webkit-details-marker {
-  display: none;
+.app-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--dn-focus);
+  border-radius: var(--dn-radius-s);
 }
 
-/* Turned rather than swapped: the caret is one character in the markup, so the open state costs a
- * rule instead of a second glyph the script has to remember to write. */
-.skill-sum .caret {
+.app-toggle .caret {
   font-size: var(--dn-text-micro);
   color: var(--dn-ink-4);
   transition: transform 120ms ease;
 }
 
-details[open] > .skill-sum .caret {
+.app[data-open="yes"] .app-toggle .caret {
   transform: rotate(90deg);
 }
 
-.skill-sum .t {
-  font-size: var(--dn-text-ui);
+.app-toggle .app-name {
+  font-size: var(--dn-text-title);
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--dn-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.skill-sum .d {
-  font: var(--dn-text-meta) / var(--dn-leading-solid) var(--dn-mono);
+/* Where it lives, which template built it, or why it failed: one line, and the same line whichever
+ * of the three there is to say. One line rather than two, because a list whose rows change height
+ * with the length of a path is a list nobody can scan; the whole path is on the element's title, and
+ * the object that opens carries it in full. A failure's reason is the exception: it is short, and a
+ * truncated reason is the one thing on this line a reader may need entire. */
+.app-what {
+  min-width: 0;
+  font: var(--dn-text-meta) / var(--dn-leading) var(--dn-mono);
+  color: var(--dn-ink-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-what.bad {
+  color: var(--dn-bad);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* The state as a badge — a shape and a colour, never a sentence. `running :4270` is a claim about a
+ * process, so it is drawn only when a supervisor answered; a badge that cannot be drawn is the
+ * honest form of "nobody could say". */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  padding: 3px 8px;
+  border: 1px solid var(--dn-line-strong);
+  border-radius: var(--dn-radius-pill);
+  font: var(--dn-text-micro) / var(--dn-leading-solid) var(--dn-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dn-ink-3);
+  white-space: nowrap;
+}
+
+.badge .pip {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--dn-radius-pill);
+  background: currentColor;
+}
+
+.badge.running {
+  border-color: var(--dn-ok-edge);
+  color: var(--dn-ok);
+}
+
+.badge.failed {
+  border-color: var(--dn-bad-edge);
+  color: var(--dn-bad);
+}
+
+.badge.unknown {
+  border-style: dashed;
   color: var(--dn-ink-4);
 }
 
-/* ---- the skills expansion: rows, then the prose -------------------------------------------- */
-
-/* The expansion is the app list at a smaller size: one line between rows, the press on the right
- * where every other press on this page sits. Installed skills come first, then what the catalog
- * offers, and they share one list because both answer the same question — what this machine has,
- * and what it could have. */
-.skills-body {
-  border-top: 1px solid var(--dn-line-soft);
+/* The expansion: what the app is made of, in the order a reader asks about it — who works in it,
+ * what it last said, what may be done to it, and the conversation about it. Indented to the name so
+ * the object reads as one thing. */
+.app-body {
+  padding: 0 var(--dn-space-m) var(--dn-space-m);
+  padding-left: calc(var(--dn-space-m) + 14px);
 }
 
+.app-sec {
+  margin-top: var(--dn-space-m);
+}
+
+.app-sec h3 {
+  margin: 0 0 var(--dn-space-xs);
+  font-size: var(--dn-text-micro);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dn-ink-4);
+}
+
+.agent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-list li {
+  display: flex;
+  gap: var(--dn-space-s);
+  align-items: baseline;
+  padding: 1px 0;
+}
+
+.agent-list .an {
+  font: var(--dn-text-body) / var(--dn-leading-tight) var(--dn-mono);
+  color: var(--dn-ink);
+  white-space: nowrap;
+}
+
+.agent-list .ad {
+  font-size: var(--dn-text-body);
+  line-height: var(--dn-leading);
+  color: var(--dn-ink-3);
+}
+
+/* What it said when it ran, in the mono it was written in and bounded in height: the log is
+ * evidence under the object, not the object's subject. */
+.log {
+  margin: 0;
+  padding: var(--dn-space-s) var(--dn-space-m);
+  max-height: 14rem;
+  overflow: auto;
+  border-radius: var(--dn-radius-m);
+  background: var(--dn-code-ground);
+  font: var(--dn-text-meta) / var(--dn-leading) var(--dn-mono);
+  color: var(--dn-ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dn-space-xs);
+  margin-top: var(--dn-space-m);
+}
+
+/* ---- the row that adds one ---------------------------------------------------------------- */
+
+.create {
+  border-top: 1px solid var(--dn-line-soft);
+  background: var(--dn-surface);
+  border: 1px solid var(--dn-line);
+  border-radius: var(--dn-radius-l);
+  margin-top: var(--dn-space-m);
+}
+
+.create > summary {
+  padding: var(--dn-space-s) var(--dn-space-m);
+  font-size: var(--dn-text-body);
+  color: var(--dn-ink-4);
+  cursor: pointer;
+  list-style: none;
+}
+
+.create > summary::-webkit-details-marker {
+  display: none;
+}
+
+.create > summary:hover {
+  color: var(--dn-ink-2);
+}
+
+.create[open] > summary {
+  border-bottom: 1px solid var(--dn-line-soft);
+}
+
+.create form {
+  padding: var(--dn-space-s) var(--dn-space-m) var(--dn-space-m);
+}
+
+/* ---- skills: the same object vocabulary, lower density ------------------------------------ */
+
+/* A skill row is the app line minus the expansion: what it is, the one fact that decides whether
+ * anything is worth pressing, and the press. Installed and offered entries share the shape because
+ * they answer the same question, and a reader scanning should not have to notice which paragraph a
+ * name fell under. */
 .skill-rows {
-  border-top: 1px solid var(--dn-line-soft);
-}
-
-.skill-rows:first-child {
-  border-top: 0;
+  border: 1px solid var(--dn-line);
+  border-radius: var(--dn-radius-l);
+  background: var(--dn-surface);
+  overflow: hidden;
 }
 
 .skill-row {
@@ -695,9 +769,6 @@ details[open] > .skill-sum .caret {
   max-width: 56ch;
 }
 
-/* The one fact that decides whether the press beside it is worth making. Written by the script,
- * because it costs one request per skill to somebody else's server; absent rather than guessed
- * while that request is out. */
 .skill-row .st {
   margin-top: var(--dn-space-s);
   font: var(--dn-text-meta) / var(--dn-leading) var(--dn-mono);
@@ -720,47 +791,31 @@ details[open] > .skill-sum .caret {
   font-size: var(--dn-text-meta);
 }
 
-/* What a skill is, under the list rather than over it: it is read once, and the path beside it is
- * the one a reader acts on. */
-.skill-foot {
-  padding: var(--dn-space-xl) var(--dn-space-m) var(--dn-space-m);
-  border-top: 1px solid var(--dn-line-soft);
-}
-
-.skill-foot .note {
-  margin: 0 0 var(--dn-space-s);
-}
-
-.skill-foot .note:last-child {
-  margin-bottom: 0;
-}
-
-/* The diagnostics that are not rows: one sentence about the whole root, then what it names. */
 .skills-body > .note,
 .skills-body > ul {
   margin-left: var(--dn-space-m);
   margin-right: var(--dn-space-m);
 }
 
-.skills-body > .note {
-  margin-top: var(--dn-space-xl);
-}
+/* ---- the conversation --------------------------------------------------------------------- */
 
-/* ---- the conversation an install press opens ------------------------------------------------ */
-
-/* A box under the skills it belongs to, drawn like every other box on this page: the transcript is
- * the canvas, the field is under it, and one line of state is under the field. Nothing here is a
- * second log or a second status — a turn's progress is that one line, and what the agent said is
- * the transcript. */
-.agent {
-  margin: var(--dn-space-4xl) 0 0;
+/* One component, mounted wherever the press was: inside an app object, or under the skill row the
+ * press belongs to. It is not a second kind of transcript — the shape is the one every other
+ * conversation in deepnest has, because a second shape is a second thing to learn. */
+.talk {
+  margin: var(--dn-space-m) 0 0;
   border: 1px solid var(--dn-line);
   border-radius: var(--dn-radius-l);
   background: var(--dn-surface);
   overflow: hidden;
 }
 
-.agent-head {
+/* Where a conversation is put. Empty until one is: an empty slot is not a box with nothing in it. */
+.talk-slot:empty {
+  display: none;
+}
+
+.talk-head {
   display: flex;
   align-items: baseline;
   gap: var(--dn-space-xs);
@@ -768,49 +823,44 @@ details[open] > .skill-sum .caret {
   border-bottom: 1px solid var(--dn-line-soft);
 }
 
-.agent-head h2 {
+.talk-head h2 {
   margin: 0;
   font-size: var(--dn-text-ui);
   font-weight: 600;
   color: var(--dn-ink);
 }
 
-/* What the box is about, in the catalog's own spelling of the name: the row that opened it is
- * above, and a press that opened a conversation about one of nine rows should say which. */
-.agent-head .agent-topic {
+/* What the box is about, in the catalog's or the app's own spelling of the name. */
+.talk-topic {
   font: var(--dn-text-meta) / var(--dn-leading-solid) var(--dn-mono);
   color: var(--dn-ink-4);
 }
 
-.agent-head .spacer {
+.talk-head .spacer {
   flex: 1;
 }
 
 /* The transcript scrolls rather than the page: a turn can run to dozens of lines, and a page that
- * grew with it would move the field out from under the pointer that is about to use it again. */
-.agent-log {
-  max-height: 22rem;
+ * grew with it would move the field out from under the pointer about to use it again. */
+.talk-log {
+  max-height: 20rem;
   overflow-y: auto;
   padding: var(--dn-space-m);
 }
 
-/* Emptied rather than hidden by the script, so a fresh box is a head and a field and no band of
- * empty ground between them. */
-.agent-log:empty {
+.talk-log:empty {
   display: none;
 }
 
-.agent-row {
+.talk-row {
   margin: 0 0 var(--dn-space-m);
 }
 
-.agent-row:last-child {
+.talk-row:last-child {
   margin-bottom: 0;
 }
 
-/* An answer arrives as text with newlines in it and grows a character at a time; `pre-wrap` is what
- * makes the first visible and `anywhere` what stops a long path from widening the box. */
-.agent-row .said {
+.talk-row .said {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: var(--dn-text-body);
@@ -818,29 +868,28 @@ details[open] > .skill-sum .caret {
   color: var(--dn-ink-1);
 }
 
-/* What was asked is the quieter half of the pair: the answer is what a reader came for, and the
- * question is there to say what it is answering. */
-.agent-row.you .said {
+/* What was asked is the quieter half of the pair: the answer is what a reader came for. */
+.talk-row.me .said {
   color: var(--dn-ink-3);
 }
 
 /* A line this page wrote about a turn it could not finish, in the page's warning colour so it
  * cannot be read as something the agent claimed. */
-.agent-row.page .said {
+.talk-row.page .said {
   font-size: var(--dn-text-meta);
   color: var(--dn-warn-ink);
 }
 
-.agent-form {
+.talk-form {
   border-top: 1px solid var(--dn-line-soft);
   padding: var(--dn-space-m);
 }
 
-.agent-form .row.submit {
+.talk-form .row.submit {
   margin-top: var(--dn-space-s);
 }
 
-.agent-text {
+.talk-text {
   width: 100%;
   box-sizing: border-box;
   min-height: 2.75rem;
@@ -853,19 +902,56 @@ details[open] > .skill-sum .caret {
   font: var(--dn-text-body) / var(--dn-leading) var(--dn-sans);
 }
 
-.agent-text:focus-visible {
+.talk-text:focus-visible {
   outline: none;
   box-shadow: var(--dn-focus);
 }
 
-.agent-state {
+.talk-state {
   margin: 0;
   padding: 0 var(--dn-space-m) var(--dn-space-m);
 }
 
-.agent-state.warn,
-.agent-state.bad {
+.talk-state.warn,
+.talk-state.bad {
   color: var(--dn-warn-ink);
+}
+
+/* ---- first run ---------------------------------------------------------------------------- */
+
+.first-run {
+  margin: 0 0 var(--dn-space-4xl);
+  padding: var(--dn-space-m);
+  border: 1px solid var(--dn-warn-edge);
+  border-radius: var(--dn-radius-l);
+  background: var(--dn-warn-tint);
+}
+
+.first-run h2 {
+  margin: 0 0 var(--dn-space-xs);
+  font-size: var(--dn-text-ui);
+  font-weight: 600;
+  color: var(--dn-ink);
+}
+
+.first-run .note {
+  margin: 0 0 var(--dn-space-s);
+}
+
+/* ---- this machine ------------------------------------------------------------------------- */
+
+/* The paths, at the bottom, where they are found when they are wanted and not read past when they
+ * are not. They are the page's only claim about anything outside it. */
+.machine {
+  margin: var(--dn-space-4xl) 0 0;
+  padding-top: var(--dn-space-m);
+  border-top: 1px solid var(--dn-line-soft);
+}
+
+.machine .note {
+  margin: 0 0 var(--dn-space-xs);
+  font-size: var(--dn-text-meta);
+  color: var(--dn-ink-5);
 }
 
 /* ---- text --------------------------------------------------------------------------------- */
@@ -879,35 +965,12 @@ p {
   color: var(--dn-ink-3);
 }
 
-.state {
-  font-size: var(--dn-text-body);
-  margin: var(--dn-space-s) 0 var(--dn-space-3xl);
-}
-
-/* The apps line is a caption on the box above it, so it takes the box's own rhythm rather than a
- * paragraph's: one line of air, then nothing. */
-.apps-note {
-  margin: var(--dn-space-s) 0 var(--dn-space-3xl);
-}
-
-.apps-note.warn {
-  color: var(--dn-warn-ink);
-}
-
 .bad {
   color: var(--dn-bad);
 }
 
 .good {
   color: var(--dn-ok);
-}
-
-code {
-  padding: 0.1em 0.35em;
-  border-radius: var(--dn-radius-s);
-  background: var(--dn-code-ground);
-  color: var(--dn-ink-1);
-  overflow-wrap: anywhere;
 }
 
 ul {
@@ -931,32 +994,48 @@ noscript p {
 /* ---- the page answers to its own width ---------------------------------------------------- */
 
 /* A container query, not a viewport one: a 390 px frame inside a 1300 px window is 390 px of page,
- * and a `@media (max-width: …)` would silently never fire there. Below 34rem the row becomes a
- * single column, because two columns of buttons on a phone is a row that reads as a grid. */
+ * and a `@media (max-width: …)` would silently never fire there. */
 @container panel (max-width: 34rem) {
-  .app-row {
-    grid-template-columns: minmax(0, 1fr);
+  .band {
+    align-items: flex-start;
+  }
+
+  .band-acts {
+    margin-left: 0;
+  }
+
+  .app-line {
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--dn-space-s);
   }
 
-  .verbs {
-    justify-content: flex-start;
+  /* What the app is drops under its name rather than squeezing the name to an ellipsis. */
+  .app-what {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
 
-  /* A skill row at 390 px: the press drops under the fact it acts on rather than being squeezed
-   * beside a description that then has nowhere to go. */
   .skill-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--dn-space-s);
   }
 
-  /* The architecture is the one fact on this row that nothing acts on, and it is the first thing
-   * to go when the line has to fit. */
-  .arch {
-    display: none;
-  }
-
   .ready {
     font-size: var(--dn-text-meta);
   }
+}
+
+/* ---- two facts the script sets ------------------------------------------------------------ */
+
+/* The tally in the band turns the page's warning colour when something is failing: one failure
+ * among nine apps is the one number on that line a reader must not have to look for. */
+.fact.bad {
+  color: var(--dn-bad);
+}
+
+/* The empty list and the "not usable as apps" box are the only two children of `#apps` that are not
+ * objects, so they take the object's own padding instead of touching its border. */
+#apps > .note,
+#apps > .app > .note {
+  margin: var(--dn-space-m);
 }

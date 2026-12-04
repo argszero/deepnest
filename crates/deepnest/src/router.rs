@@ -1111,6 +1111,14 @@ impl Router {
             );
         };
         let shown = dir.display().to_string();
+        // Where the logs are, taken once for the whole listing: an app's own log is what makes an
+        // expanded object say why it failed, and reading it is bounded by bytes in
+        // `deepnest_apps::tail`. `None` when this process has no home, which is the same case in
+        // which it has nothing to log to.
+        let logs_home = self
+            .lifecycle
+            .as_ref()
+            .map(|lifecycle| lifecycle.home.clone());
 
         match deepnest_apps::list(dir) {
             Ok(listing) => (
@@ -1133,6 +1141,42 @@ impl Router {
                             entry.insert("name".to_string(), json!(app.display_name()));
                             entry.insert("template".to_string(), json!(app.manifest.app.template));
                             entry.insert("path".to_string(), json!(app.dir.display().to_string()));
+                            // What the app says it needs an agent for. Read from the manifest on
+                            // disk, which is the app's own statement and the only place it exists:
+                            // an object that opened onto a list of buttons and no work would be a
+                            // card, and the work is the reason there is an app at all.
+                            entry.insert(
+                                "agents".to_string(),
+                                json!(app
+                                    .manifest
+                                    .agents
+                                    .iter()
+                                    .map(|agent| json!({
+                                        "name": agent.name,
+                                        "duty": agent_duty(agent),
+                                        "tools": agent.tools,
+                                    }))
+                                    .collect::<Vec<_>>()),
+                            );
+                            // The last lines it wrote when it ran, so a failed object carries its
+                            // own evidence instead of pointing at a file the reader has to open in
+                            // another program. `null` is an app that has never run — a different
+                            // fact from an empty log, and the page says them differently.
+                            entry.insert(
+                                "log".to_string(),
+                                match &logs_home {
+                                    Some(home) => match deepnest_apps::tail(
+                                        &deepnest_apps::log_path(home, &app.slug),
+                                        LOG_LINES,
+                                    ) {
+                                        Ok(text) => json!(text),
+                                        Err(error) => {
+                                            json!(format!("the log could not be read: {error}"))
+                                        }
+                                    },
+                                    None => Value::Null,
+                                },
+                            );
                             Value::Object(entry)
                         })
                         .collect::<Vec<_>>(),
@@ -2232,6 +2276,10 @@ impl Router {
                 ),
             ));
         };
+        // Which conversation this message belongs to. Absent is the page's own; `skills` is the
+        // skills zone's; an app's slug is the conversation its object opens. Each has its own
+        // transcript under `<home>/agent/`, so an answer about one app cannot arrive in another's.
+        let topic = panel_topic(&request.query);
         let model = match self.model_for_turn() {
             Ok(model) => model,
             Err(response) => return Answer::Full(response),
@@ -2239,7 +2287,9 @@ impl Router {
         // Registered before the turn starts, so `POST /api/agent/cancel` on another connection has
         // something to stop. Dropping the ticket is what takes the turn out of the registry, so a
         // stop after the answer finds nothing — which is the truth.
-        let ticket = self.turns.begin(crate::homeagent::TURN_KEY);
+        let ticket = self
+            .turns
+            .begin(&crate::homeagent::turn_key(topic.as_deref()));
         let terms = crate::homeagent::Terms {
             // No approver, and that is a decision: this page has no approval row to answer one on,
             // so a widening request registered here would block for the answer timeout and then
@@ -2248,7 +2298,7 @@ impl Router {
             cancel: ticket.cancellation(),
         };
         if !wants_events(request) {
-            let reply = crate::homeagent::answer(model, &home, &ask, &terms);
+            let reply = crate::homeagent::answer(model, &home, topic.as_deref(), &ask, &terms);
             return Answer::Full(Response::json(reply.status, reply.body.to_string()));
         }
         // Owned rather than borrowed, because this body runs after the call has returned: the head
@@ -2271,7 +2321,14 @@ impl Router {
                         unwritable = Some(error);
                     }
                 };
-                crate::homeagent::watched(model, &home, &ask, &terms, &mut on_text)
+                crate::homeagent::watched(
+                    model,
+                    &home,
+                    topic.as_deref(),
+                    &ask,
+                    &terms,
+                    &mut on_text,
+                )
             };
             if let Some(error) = unwritable {
                 return Err(error);
@@ -2298,7 +2355,9 @@ impl Router {
             )
             .header("Allow", "POST");
         }
-        let stopping = self.turns.stop(crate::homeagent::TURN_KEY);
+        let stopping = self.turns.stop(&crate::homeagent::turn_key(
+            panel_topic(&request.query).as_deref(),
+        ));
         let note = match stopping {
             0 => "no turn is running on this page".to_string(),
             1 => "the turn was asked to stop; a command it is running is killed, and a model call \
@@ -2339,7 +2398,10 @@ impl Router {
         };
         Response::json(
             200,
-            crate::history::body_at(&crate::homeagent::history(&home)),
+            crate::history::body_at(&crate::homeagent::history_for(
+                &home,
+                panel_topic(&request.query).as_deref(),
+            )),
         )
     }
 
@@ -2500,6 +2562,49 @@ impl Action {
 /// space because that is what a browser sends for one in a query, and a malformed escape is left as
 /// written rather than dropped: the name it produces then fails the manifest's non-blank check,
 /// which is a reportable failure instead of a silently mangled name.
+/// How many lines of an app's log the listing carries.
+///
+/// The number is the page's, not the reader's: it is what fits in an expanded object without the log
+/// becoming the thing the object is about. A traceback that needs more than this is one the agent is
+/// asked about, and it reads the file itself.
+const LOG_LINES: usize = 12;
+
+/// One line about what an agent is for, out of the app's own words.
+///
+/// The manifest's `prompt` is a paragraph meant for the model; the first line of it is the app
+/// author's own summary of the work, which is exactly what an expanded object shows. An agent that
+/// declares no prompt still declares something — where its tools are, or nothing at all — and each
+/// of those is said in its own terms rather than as an empty space.
+fn agent_duty(agent: &deepnest_apps::manifest::AgentSpec) -> String {
+    const MOST: usize = 120;
+    if let Some(prompt) = &agent.prompt {
+        let first = prompt.lines().next().unwrap_or("").trim();
+        if !first.is_empty() {
+            let mut duty: String = first.chars().take(MOST).collect();
+            if first.chars().count() > MOST {
+                duty.push('…');
+            }
+            return duty;
+        }
+    }
+    match &agent.tools {
+        Some(tools) => format!("serves its own tools at {tools}"),
+        None => "no duty declared".to_string(),
+    }
+}
+
+/// Which conversation a request is about, if it names one.
+///
+/// A topic is a slug because it becomes a directory name under `<home>/agent/`: an app's own slug
+/// for the conversation its object opens, `skills` for the skills zone. Text that is not a slug is
+/// "no topic" rather than a refusal: the untopiced conversation is the one this route had before
+/// topics existed, and a request that spelled a topic badly is not made better by failing.
+fn panel_topic(query: &str) -> Option<String> {
+    query_parameter(query, "topic")
+        .and_then(|text| Slug::parse(&text).ok())
+        .map(|slug| slug.as_str().to_string())
+}
+
 pub(crate) fn query_parameter(query: &str, name: &str) -> Option<String> {
     for pair in query.split('&') {
         let (key, value) = match pair.split_once('=') {

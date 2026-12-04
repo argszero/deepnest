@@ -34,7 +34,8 @@
   var verdict = document.getElementById("verdict");
   var verdictText = document.getElementById("verdict-text");
   var modelFact = document.getElementById("model-fact");
-  var modelValue = document.getElementById("model-value");
+  var appsTally = document.getElementById("apps-tally");
+  var sheet = document.querySelector("main.sheet");
 
   // One place the answer is parsed, so a refusal the server wrote reaches the user as text rather
   // than as "[object Object]" or as silence.
@@ -121,8 +122,7 @@
     setVerdict(configured ? "ok" : "warn", configured ? "Configured" : "No model");
     modelFact.textContent = "";
     modelFact.appendChild(element("code", "", model));
-    modelValue.textContent = model;
-    modelValue.className = "value" + (configured ? "" : " unset");
+    modelFact.className = "fact" + (configured ? "" : " unset");
     if (configured) {
       firstRun.hidden = true;
     }
@@ -164,124 +164,177 @@
 
   // ---- the app list -------------------------------------------------------------------------
 
-  // What each state may be offered. This is the server's own rule rather than a preference:
-  // `start` on a running app is refused with `409`, and `Open` on one that is not running answers
-  // `503` in plain text, so a row that drew both for every app was offering presses whose only
-  // possible outcome was an error.
-  //
-  // A restart is a stop then a start, so once the app is down it means what Start means and is not
-  // drawn beside it. A build is what makes a stopped app startable at all; on a running app it
-  // replaces a binary the live process will not pick up until it is restarted, which is why it
-  // belongs with Start rather than with Open.
-  var VERBS = {
-    running: ["stop", "restart"],
-    stopped: ["start", "build"],
-    failed: ["start", "build"]
-  };
-
-  // Offered when the process cannot be asked at all: `/api/apps` answers null in every process
-  // field then, and none of the four is refused in that state, so drawing only some of them would
-  // be a guess in the one case where guessing is wrong.
-  var VERBS_UNKNOWN = ["build", "start", "stop", "restart"];
+  // Which objects are open. Outlives one render, because every verb press re-reads the list and a
+  // list that collapsed the object being read would undo the press that opened it.
+  var openApps = {};
 
   // The chip, or nothing at all.
   //
   // Null means the listing could not reach a supervisor, and that is deliberately *not* drawn as
   // "stopped": a chip is a claim, and the wrong claim here sends someone to start an app that may
   // be answering requests already.
-  function stateChip(app) {
+  function stateBadge(app) {
     if (app.state !== "running" && app.state !== "stopped" && app.state !== "failed") {
       return null;
     }
+    var badge = element("span", "badge " + app.state);
+    badge.appendChild(element("span", "pip"));
     var text = app.state;
     if (app.state === "running" && app.port) {
       text = "running :" + app.port;
     }
-    var chip = element("span", "chip " + app.state);
-    chip.appendChild(element("span", "pip"));
-    chip.appendChild(document.createTextNode(text));
-    return chip;
+    badge.appendChild(document.createTextNode(text));
+    return badge;
+  }
+
+  // The one press the collapsed line carries, decided by the state and nothing else. Starting is
+  // the only thing a stopped app can do and opening is the only thing a running one is for, so the
+  // line never offers a press whose only possible outcome is a refusal.
+  function appPrimary(app) {
+    if (app.state !== "stopped" && app.state !== "failed") {
+      // Running, or a state no supervisor answered: the app may be answering on its own port, and
+      // the door is the honest press. Following it when nothing is behind it answers `503` with a
+      // page that says to start the app — which is the same next step this line would have offered.
+      var open = element("a", "btn primary small", "Open");
+      open.href = "/app/" + encodeURIComponent(app.slug) + "/";
+      open.target = "_blank";
+      open.rel = "noopener";
+      return open;
+    }
+    return button("Start", "btn primary small", function () {
+      return appVerb(app.slug, "start");
+    });
+  }
+
+  // Each verb names the route it calls, so a failure reports which one failed rather than
+  // "something went wrong".
+  function appVerb(slug, action) {
+    say("Requesting " + action + " for " + slug + "…");
+    var path = "/api/apps/" + encodeURIComponent(slug) + "/" + action;
+    return api(path, { method: "POST" }).then(
+      function (answer) {
+        var state = answer && answer.state ? answer.state : "ok";
+        say(slug + ": " + action + " answered " + state, "good");
+        return refreshApps();
+      },
+      function (error) {
+        throw new Error(slug + ": " + (error.message || error));
+      }
+    );
   }
 
   // A row, not a card. Three columns on a wide page — what it is, what state it is in, what may be
   // done to it — so the list reads down one edge instead of through five equal-weight buttons
   // repeated per app.
+  // An app is an object. Collapsed it is one line — what it is, what state it is in, and the one
+  // press that state allows. Expanded in place it is what the app is made of: the agents its
+  // manifest declares, what it last said, what may be done to it, and the conversation about it.
+  //
+  // This replaced a row that carried four equal-weight buttons for every app. Every app offered
+  // everything, so the list was a wall of controls and nothing on it said what any app was for.
   function renderApp(app) {
-    var running = app.state === "running";
     var failed = app.state === "failed";
-    var known = running || app.state === "stopped" || failed;
+    var art = element("article", failed ? "app broken" : "app");
+    art.setAttribute("data-slug", app.slug);
 
-    var row = element("div", failed ? "app-row broken" : "app-row");
-
-    var who = element("div", "who");
-    who.appendChild(element("div", "name", app.name || app.slug));
-    // Where it lives and which template built it, as one meta line: the path is the only thing here
-    // a person copies, and the template is the one fact that explains what they will find inside.
-    var meta = element("div", "meta", app.slug);
-    if (app.template) {
-      meta.appendChild(element("span", "arch", " · " + app.template));
+    var line = element("div", "app-line");
+    var toggle = element("button", "app-toggle");
+    toggle.type = "button";
+    toggle.appendChild(element("span", "caret", "▸"));
+    toggle.appendChild(element("span", "app-name", app.name || app.slug));
+    var badge = stateBadge(app);
+    line.appendChild(toggle);
+    // Its own cell rather than the last thing inside the name's flex: a path long enough to take
+    // the line's width used to squeeze the name and the badge to nothing, and the badge then drew
+    // under the row that followed.
+    if (badge) {
+      line.appendChild(badge);
     }
-    if (app.path) {
-      meta.appendChild(document.createTextNode(" · " + app.path));
-    }
-    who.appendChild(meta);
 
-    // A failed app says why on its own row. That reason is the one fact deciding whether the next
-    // press is Start or a look at the log, and it used to arrive only after a press that failed.
+    // One slot on the line and two things that can be in it: where it lives and what built it, or
+    // why it failed. A reader looking at a broken app wants the reason beside the name, and making
+    // them open the object to find it is the press that told them nothing.
     if (failed && app.reason) {
-      who.appendChild(element("div", "reason", app.reason));
-    }
-    row.appendChild(who);
-
-    var chip = stateChip(app);
-    if (chip) {
-      row.appendChild(chip);
-    }
-
-    var actions = element("div", "verbs");
-    if (running || !known) {
-      var open = element("a", "btn primary small", "Open");
-      open.href = "/app/" + encodeURIComponent(app.slug) + "/";
-      open.target = "_blank";
-      open.rel = "noopener";
-      actions.appendChild(open);
+      line.appendChild(element("div", "app-what bad", app.reason));
     } else {
-      // The same word in the same place, so the row does not change shape between states — but a
-      // disabled button rather than a link: following one answers `503` with a page whose text says
-      // to start the app. Disabled is the shape the rest of the page already uses for a control that
-      // is not available, and it is what makes the row say so without being pressed.
-      var shut = element("button", "btn off small", "Open");
-      shut.type = "button";
-      shut.disabled = true;
-      shut.title = "not running — start it first";
-      actions.appendChild(shut);
+      var what = app.slug;
+      if (app.template) {
+        what += " · template " + app.template;
+      }
+      if (app.path) {
+        what += " · " + app.path;
+      }
+      var whatLine = element("div", "app-what", what);
+      // The line is cut to fit; the attribute is what a pointer reads when it wants the rest.
+      if (app.path) {
+        whatLine.title = what;
+      }
+      line.appendChild(whatLine);
     }
+    line.appendChild(appPrimary(app));
+    art.appendChild(line);
 
-    // Each verb names the route it calls, so a failure reports which one failed rather than
-    // "something went wrong".
-    (known ? VERBS[app.state] : VERBS_UNKNOWN).forEach(function (action) {
-      actions.appendChild(
+    var body = element("div", "app-body");
+
+    // Who works in it. The manifest declares its agents, so this is the app's own statement about
+    // the work it needs — the reason there is an app here rather than a script.
+    var agents = element("section", "app-sec");
+    agents.appendChild(element("h3", "", "Agents"));
+    if (app.agents && app.agents.length) {
+      var list = element("ul", "agent-list");
+      app.agents.forEach(function (agent) {
+        var item = element("li");
+        item.appendChild(element("span", "an", agent.name));
+        item.appendChild(element("span", "ad", agent.duty || ""));
+        list.appendChild(item);
+      });
+      agents.appendChild(list);
+    } else {
+      agents.appendChild(element("p", "note", "None declared in its manifest."));
+    }
+    body.appendChild(agents);
+
+    // What it last said. `null` is an app that has never run — a different fact from a log that
+    // exists and is empty, and the page says which of the two it has.
+    var last = element("section", "app-sec");
+    last.appendChild(element("h3", "", "Last run"));
+    if (typeof app.log === "string" && app.log) {
+      last.appendChild(element("pre", "log", app.log));
+    } else if (app.log === null) {
+      last.appendChild(element("p", "note", "Never started, so there is no log."));
+    } else {
+      last.appendChild(element("p", "note", "The log could not be read."));
+    }
+    body.appendChild(last);
+
+    // Everything that used to be a button on the row, inside the object and under the name it acts
+    // on. The conversation is the last thing in it, because it is where a reader ends up.
+    var slot = element("div", "talk-slot");
+    slot.setAttribute("data-talk-host", app.slug);
+
+    var controls = element("div", "app-controls");
+    controls.appendChild(
+      button("Ask the agent", "btn quiet small", function () {
+        openApps[app.slug] = true;
+        body.hidden = false;
+        art.setAttribute("data-open", "yes");
+        toggle.setAttribute("aria-expanded", "true");
+        talkMount(slot, app.slug, "about " + app.slug);
+        return Promise.resolve();
+      })
+    );
+    // A restart is a stop then a start, so it is offered beside the stop it repeats; a build is what
+    // makes a stopped app startable, so it sits with the ones that are not running.
+    (app.state === "running" ? ["stop", "restart"] : ["build"]).forEach(function (action) {
+      controls.appendChild(
         button(action, "btn quiet small", function () {
-          say("Requesting " + action + " for " + app.slug + "…");
-          var path = "/api/apps/" + encodeURIComponent(app.slug) + "/" + action;
-          return api(path, { method: "POST" }).then(
-            function (answer) {
-              var state = answer && answer.state ? answer.state : "ok";
-              say(app.slug + ": " + action + " answered " + state, "good");
-              return refreshApps();
-            },
-            function (error) {
-              throw new Error(app.slug + ": " + (error.message || error));
-            }
-          );
+          return appVerb(app.slug, action);
         })
       );
     });
-    // Deleting is deliberately not one of the verbs. Those are all reversible or at least
-    // re-runnable — start, stop, build — and this one is neither, so it does not sit in the same
-    // row of equal-weight buttons. It is last, it is the only control that asks first, and the
-    // question names the app and what goes with it, because that is what the person is agreeing to.
-    actions.appendChild(
+    // Deleting is not one of the verbs: those are re-runnable and this one is not. It is last, it is
+    // the only control that asks first, and the question names what goes with it.
+    controls.appendChild(
       button("delete", "btn quiet small danger", function () {
         var yes = window.confirm(
           "Delete " + app.slug + "?\n\n" +
@@ -289,7 +342,7 @@
             "the agent's conversation. There is no undo."
         );
         if (!yes) {
-          return;
+          return Promise.resolve();
         }
         say("Deleting " + app.slug + "…");
         var path =
@@ -302,32 +355,76 @@
             app.slug + ": removed " + answer.entries + " entries, " + answer.bytes + " bytes",
             "good"
           );
+          delete openApps[app.slug];
           return refreshApps();
         });
       })
     );
+    body.appendChild(controls);
+    body.appendChild(slot);
+    art.appendChild(body);
 
-    row.appendChild(actions);
-    return row;
+    // A verb press re-reads the list, and a list that collapsed every object would undo the press
+    // the reader made to look at one. What was open stays open.
+    body.hidden = !openApps[app.slug];
+    art.setAttribute("data-open", openApps[app.slug] ? "yes" : "no");
+    toggle.setAttribute("aria-expanded", openApps[app.slug] ? "true" : "false");
+
+    toggle.addEventListener("click", function () {
+      var opening = body.hidden;
+      body.hidden = !opening;
+      art.setAttribute("data-open", opening ? "yes" : "no");
+      toggle.setAttribute("aria-expanded", opening ? "true" : "false");
+      openApps[app.slug] = opening;
+      if (opening) {
+        remountTalk();
+      } else if (talkTopicName === app.slug) {
+        // The object closed around the conversation. The box goes back to the page rather than
+        // being destroyed with the row, so reopening finds the transcript still there.
+        talkPark();
+      }
+    });
+
+    return art;
   }
 
   // The count is stated twice on the page — beside the section's own heading, and in the line of
   // facts at the top — and both are the same number or they are a bug. Written from the listing
   // that was just read, not from the one the server rendered, because a directory can appear
   // between the two.
-  function setAppCount(n) {
+  function setAppCount(n, apps) {
     appsFact.textContent = n === 1 ? "1 app" : n + " apps";
     appsCount.textContent = String(n);
+
+    // The band's fourth fact, and the only one that is a tally rather than a list: how many of them
+    // are up and how many are broken. One failure among nine apps is the number a reader must not
+    // have to go looking for, so the tally turns the page's bad colour when there is one.
+    var running = 0;
+    var failed = 0;
+    (apps || []).forEach(function (app) {
+      if (app.state === "running") {
+        running += 1;
+      } else if (app.state === "failed") {
+        failed += 1;
+      }
+    });
+    var parts = [];
+    if (running) {
+      parts.push(running + " running");
+    }
+    if (failed) {
+      parts.push(failed + " failed");
+    }
+    appsTally.textContent = parts.length ? " · " + parts.join(" · ") : "";
+    appsTally.className = "fact" + (failed ? " bad" : "");
   }
 
   function renderApps(listing) {
     appsBox.textContent = "";
     var apps = (listing && listing.apps) || [];
-    setAppCount(apps.length);
+    setAppCount(apps.length, apps);
     if (!apps.length) {
-      var empty = element("div", "app-row");
-      empty.appendChild(element("p", "note", "No apps yet. Use “+ New app” below."));
-      appsBox.appendChild(empty);
+      appsBox.appendChild(element("p", "note", "No apps yet. Use “+ New app” below."));
     }
     apps.forEach(function (app) {
       appsBox.appendChild(renderApp(app));
@@ -337,13 +434,16 @@
     // must not look like an app that does not exist.
     var skipped = (listing && listing.skipped) || [];
     if (skipped.length) {
-      var box = element("div", "app-row broken");
+      var box = element("div", "app broken");
       box.appendChild(element("h3", "bad", "Not usable as apps"));
       skipped.forEach(function (entry) {
         box.appendChild(element("p", "note", entry.path + " — " + entry.reason));
       });
       appsBox.appendChild(box);
     }
+
+    // The list was rebuilt, so the conversation that lived inside it is put back where it was.
+    remountTalk();
   }
 
   function refreshApps() {
@@ -563,8 +663,10 @@
     var name = row.getAttribute("data-offer");
     var acts = row.querySelector(".acts") || row;
     var press = button("Install", "btn small", function () {
-      agentTopic.textContent = "installing " + name;
-      return agentInstall(name, row);
+      // Under the row that was pressed, and in the skills conversation: an install lands in the
+      // skills root, so its transcript belongs with the skills rather than with any app.
+      talkMountAfter(row, "skills", "installing " + name);
+      return talkInstall(name, row);
     });
     acts.appendChild(press);
   }
@@ -642,55 +744,116 @@
   var AGENT_HISTORY = "/api/agent/history";
   var STREAM = "text/event-stream";
 
-  var agentBox = document.getElementById("agent");
-  var agentLog = document.getElementById("agent-log");
-  var agentForm = document.getElementById("agent-form");
-  var agentText = document.getElementById("agent-text");
-  var agentSend = document.getElementById("agent-send");
-  var agentStop = document.getElementById("agent-stop");
-  var agentState = document.getElementById("agent-state");
-  var agentTopic = document.getElementById("agent-topic");
-  var agentClose = document.getElementById("agent-close");
+  var talkBox = document.getElementById("talk");
+  var talkLog = document.getElementById("talk-log");
+  var talkForm = document.getElementById("talk-form");
+  var talkText = document.getElementById("talk-text");
+  var talkSend = document.getElementById("talk-send");
+  var talkStop = document.getElementById("talk-stop");
+  var talkState = document.getElementById("talk-state");
+  var talkTopic = document.getElementById("talk-topic");
+  var talkClose = document.getElementById("talk-close");
 
-  // What the DOM does not hold: whether the earlier conversation has been read yet, and whether a
-  // turn is running. Both decide whether a press is the first turn, a second one, or a repeat.
-  var agentRead = false;
+  // What the DOM does not hold: which conversation is open, where its box is mounted, and whether a
+  // turn is running. The topic is this page's word for "which conversation" — an app's slug for the
+  // object that opened it, `skills` for the skills zone — and each has its own transcript on disk.
+  var talkTopicName = null;
   var agentRunning = false;
+  var talkRead = false;
 
-  function agentOpen() {
-    agentBox.hidden = false;
-    if (!agentRead) {
-      agentRead = true;
-      agentHistory();
+  // The query that names the topic, or nothing when the page's own conversation is meant. Spelled
+  // once, because three routes read it: a topic that reached the turn but not the history would
+  // file an answer under one conversation and read it back from another.
+  function talkQuery() {
+    return talkTopicName ? "?topic=" + encodeURIComponent(talkTopicName) : "";
+  }
+
+  // Put the box at a host and say what it is about. Switching topics empties the transcript: two
+  // conversations on one screen would be one screen telling two stories.
+  function talkMount(host, topic, what) {
+    (host || sheet).appendChild(talkBox);
+    talkBox.hidden = false;
+    if (topic !== talkTopicName) {
+      talkTopicName = topic;
+      talkRead = false;
+      talkLog.textContent = "";
+      talkStateLine("");
     }
-    agentText.focus();
+    talkTopic.textContent = what || "";
+    if (!talkRead && !agentRunning) {
+      talkRead = true;
+      talkHistory();
+    }
+    talkText.focus();
+  }
+
+  // The conversation opens where the press was, not at the bottom of the page: a box that appears
+  // eight rows away from the row that opened it is a box the reader has to go looking for.
+  function talkMountAfter(row, topic, what) {
+    var slot = row.nextElementSibling;
+    if (!slot || !slot.classList.contains("talk-slot")) {
+      slot = element("div", "talk-slot");
+      row.parentNode.insertBefore(slot, row.nextElementSibling);
+    }
+    slot.setAttribute("data-talk-host", topic);
+    talkMount(slot, topic, what);
+  }
+
+  // The box back on the page itself, when the object it was inside closed around it. Hiding it
+  // would lose the place; destroying it would lose a turn that is still running.
+  function talkPark() {
+    talkBox.hidden = false;
+    sheet.appendChild(talkBox);
+  }
+
+  // After any re-render the box is put back where its topic lives: the app list is rebuilt wholesale
+  // on every verb press, and a conversation inside a rebuilt list goes with it.
+  function remountTalk() {
+    if (!talkTopicName) {
+      return;
+    }
+    var host = document.querySelector('[data-talk-host="' + talkTopicName + '"]');
+    if (!host && talkTopicName === "skills") {
+      var section = document.getElementById("skills-section");
+      if (section) {
+        host = element("div", "talk-slot");
+        host.setAttribute("data-talk-host", "skills");
+        section.appendChild(host);
+      }
+    }
+    if (host) {
+      host.appendChild(talkBox);
+      talkBox.hidden = false;
+    } else {
+      talkPark();
+    }
   }
 
   // One line of the transcript, and the node a streamed answer is written into: a turn appends to
   // it as the text arrives rather than replacing the line every second.
-  function agentRow(kind, text) {
-    var row = element("div", "agent-row " + kind);
+  function talkRow(kind, text) {
+    var row = element("div", "talk-row " + kind);
     var said = element("div", "said", text || "");
     row.appendChild(said);
-    agentLog.appendChild(row);
-    agentScroll();
+    talkLog.appendChild(row);
+    talkScroll();
     return said;
   }
 
-  function agentScroll() {
-    agentLog.scrollTop = agentLog.scrollHeight;
+  function talkScroll() {
+    talkLog.scrollTop = talkLog.scrollHeight;
   }
 
   // One line, replaced rather than appended: two lines about one turn is a log, and the transcript
   // is the log.
-  function agentStateLine(text, kind) {
-    agentState.textContent = text || "";
-    agentState.className = "note agent-state" + (kind ? " " + kind : "");
+  function talkStateLine(text, kind) {
+    talkState.textContent = text || "";
+    talkState.className = "note talk-state" + (kind ? " " + kind : "");
   }
 
   // Seconds since the turn began, as the state line says them. A turn is minutes, not milliseconds,
   // and a reader watching it needs one number that keeps moving.
-  function agentTook(from) {
+  function talkTook(from) {
     return Math.max(1, Math.round((Date.now() - from) / 1000)) + "s";
   }
 
@@ -768,8 +931,10 @@
 
   // The one request on this page that does not go through `api`: `api` reads the whole body and
   // parses it as JSON, and this answer is events written while the turn runs.
-  function agentAsk(text, onText) {
-    return fetch(AGENT + "?stream=1", {
+  function talkAsk(text, onText) {
+    // `?stream=1` and the topic, in that order: the route reads the topic from the query and the
+    // stream flag from the header it sends back.
+    return fetch(AGENT + "?stream=1" + (talkTopicName ? "&topic=" + encodeURIComponent(talkTopicName) : ""), {
       method: "POST",
       headers: {
         Authorization: "Bearer " + TOKEN,
@@ -811,43 +976,43 @@
   // show the answer as it is written, offer the stop, and re-read the skills section afterwards —
   // a skill that landed on disk moves out of the offer list, and that section is the server's to
   // draw, not this file's to patch.
-  function agentTurn(text) {
+  function talkTurn(text) {
     if (agentRunning) {
-      agentStateLine("A turn is already running — stop it or wait for it.", "warn");
+      talkStateLine("A turn is already running — stop it or wait for it.", "warn");
       return Promise.resolve();
     }
     agentRunning = true;
-    agentSend.disabled = true;
-    agentStop.disabled = false;
-    agentRow("you", text);
-    var where = agentRow("agent", "");
+    talkSend.disabled = true;
+    talkStop.disabled = false;
+    talkRow("me", text);
+    var where = talkRow("ai", "");
 
     var began = Date.now();
     var timer = window.setInterval(function () {
-      agentStateLine("Working — " + agentTook(began));
+      talkStateLine("Working — " + talkTook(began));
     }, 1000);
-    agentStateLine("Working…");
+    talkStateLine("Working…");
 
     function settle() {
       window.clearInterval(timer);
       agentRunning = false;
-      agentSend.disabled = false;
-      agentStop.disabled = true;
+      talkSend.disabled = false;
+      talkStop.disabled = true;
     }
 
-    return agentAsk(text, function (piece) {
+    return talkAsk(text, function (piece) {
         where.appendChild(document.createTextNode(piece));
-        agentScroll();
+        talkScroll();
       })
       .then(function (reply) {
         settle();
         var outcome = (reply && reply.outcome) || "answered";
         if (outcome === "cancelled") {
-          agentStateLine("Stopped after " + agentTook(began) + ".", "warn");
+          talkStateLine("Stopped after " + talkTook(began) + ".", "warn");
         } else if (outcome === "round_limit") {
-          agentStateLine("The round limit ended this turn after " + agentTook(began) + ".", "warn");
+          talkStateLine("The round limit ended this turn after " + talkTook(began) + ".", "warn");
         } else {
-          agentStateLine("Done in " + agentTook(began) + ".", "good");
+          talkStateLine("Done in " + talkTook(began) + ".", "good");
         }
         return rereadSkills();
       })
@@ -858,70 +1023,70 @@
         if (!where.textContent) {
           where.parentNode.remove();
         }
-        agentPageLine(error);
+        talkPageLine(error);
       });
   }
 
   // A turn that did not run says so where the answer would have been, and says what to do about
   // it. `412` is the one refusal with a fix on this page: there is no model configured, and the
   // form that configures one is above — opening it is the whole of what the press can do here.
-  function agentPageLine(error) {
+  function talkPageLine(error) {
     var text = String((error && error.message) || error);
-    agentRow("page", text);
+    talkRow("page", text);
     if (error && error.status === 412) {
       firstRun.hidden = false;
-      agentStateLine("No model yet — fill in the form above, then press Install again.", "warn");
+      talkStateLine("No model yet — fill in the form above, then press Install again.", "warn");
       var base = document.getElementById("base-url");
       if (base) {
         base.focus();
       }
       return;
     }
-    agentStateLine("That turn did not run: " + text, "bad");
+    talkStateLine("That turn did not run: " + text, "bad");
   }
 
   // What was already said, so a reloaded page is not a blank conversation. The same file the turn
   // appends to, in the same `{turns: […]}` shape an app's transcript has — one parse in this file,
   // whichever conversation it is drawing.
-  function agentHistory() {
-    return api(AGENT_HISTORY)
+  function talkLedger() {
+    return api(AGENT_HISTORY + talkQuery())
       .then(function (body) {
         var turns = (body && body.turns) || [];
         for (var i = 0; i < turns.length; i += 1) {
           var turn = turns[i];
           if (turn.user) {
-            agentRow("you", turn.user);
+            talkRow("me", turn.user);
           }
           var said = turn.said || [];
           for (var j = 0; j < said.length; j += 1) {
-            agentRow("agent", said[j].text);
+            talkRow("ai", said[j].text);
           }
           if (turn.reply) {
-            agentRow("agent", turn.reply);
+            talkRow("ai", turn.reply);
           }
           // The count, not the calls: a turn that ran nine commands produced nine lines of output
           // nobody re-reads, and what a reader wants from an old turn is that it did something.
           if (turn.tools) {
-            agentRow("page", "used " + turn.tools + (turn.tools === 1 ? " tool" : " tools"));
+            talkRow("page", "used " + turn.tools + (turn.tools === 1 ? " tool" : " tools"));
           }
         }
         if (turns.length) {
-          agentStateLine("Read back " + turns.length + (turns.length === 1 ? " turn" : " turns") +
+          talkStateLine("Read back " + turns.length + (turns.length === 1 ? " turn" : " turns") +
             " from the conversation on disk.");
         }
       })
       .catch(function (error) {
         // An unread transcript is not a fault to shout about: the next turn still works, and a
         // box that said nothing at all would look like one that had lost the conversation.
-        agentStateLine("The earlier conversation could not be read: " + (error.message || error), "warn");
+        talkStateLine("The earlier conversation could not be read: " + (error.message || error), "warn");
       });
   }
 
   // The press. It says what it wants in the terms the agent is asked to act on — the name, and the
   // catalog's own line about it — and it does not say *how*: whether that is a clone, a published
   // installer or something found by searching is the judgement the press is buying.
-  function agentInstall(name, row) {
-    agentOpen();
+  function talkInstall(name, row) {
+    talkOpen();
     var description = row.querySelector(".ds");
     var ask = 'Install the skill "' + name + '" so it is available on this machine.';
     if (description && description.textContent.trim()) {
@@ -930,37 +1095,37 @@
     ask +=
       " If the catalog does not say where it comes from, find out, install it under the skills" +
       " root, and check that it loads.";
-    agentText.value = "";
-    return agentTurn(ask);
+    talkText.value = "";
+    return talkTurn(ask);
   }
 
-  agentForm.addEventListener("submit", function (event) {
+  talkForm.addEventListener("submit", function (event) {
     event.preventDefault();
-    var text = agentText.value.trim();
+    var text = talkText.value.trim();
     if (!text) {
       return;
     }
-    agentText.value = "";
-    agentTopic.textContent = "";
-    agentTurn(text);
+    talkText.value = "";
+    talkTopic.textContent = "";
+    talkTurn(text);
   });
 
-  agentStop.addEventListener("click", function () {
-    agentStop.disabled = true;
-    agentStateLine("Asking the turn to stop…");
+  talkStop.addEventListener("click", function () {
+    talkStop.disabled = true;
+    talkStateLine("Asking the turn to stop…");
     // No body: the route takes none, and a page that posted `{}` here is what "pressing stop does
     // not stop" was once made of.
     api(AGENT_CANCEL, { method: "POST" })
       .then(function (answer) {
-        agentStateLine((answer && answer.note) || "Asked the turn to stop.", "warn");
+        talkStateLine((answer && answer.note) || "Asked the turn to stop.", "warn");
       })
       .catch(function (error) {
-        agentStateLine("Could not stop the turn: " + (error.message || error), "bad");
+        talkStateLine("Could not stop the turn: " + (error.message || error), "bad");
       });
   });
 
-  agentClose.addEventListener("click", function () {
-    agentBox.hidden = true;
+  talkClose.addEventListener("click", function () {
+    talkBox.hidden = true;
   });
 
   // The only way to stop deepnest from this page. The build hides itself from the Dock, so the
