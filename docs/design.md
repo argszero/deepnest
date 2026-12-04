@@ -45,8 +45,10 @@ which is the most expensive place to meet it. It answers the routes below on the
 by name what it does not answer:
 
 - `GET /` — the panel (`crates/web`): the model endpoint that is configured or is not, the apps on
-  disk with every entry there that is not one, a form for the endpoint, a form for a new app, the
-  five verbs per app, and the user-level skills the loader found with every entry it refused. Its
+  disk with every entry there that is not one — each app one line carrying its state and the single
+  press that state allows, and, opened, the agents its manifest declares, the tail of its last run's
+  log and the verbs that state allows — a form for the endpoint, a form for a new app, and the
+  user-level skills the loader found with every entry it refused. Its
   facts are rendered into the markup, so the page is true with script off or with a script that
   failed to load; the app list is fetched, because a directory changes between two page loads, while
   the skills report is rendered, because this is the page a user opens after editing a skill.

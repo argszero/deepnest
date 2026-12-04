@@ -75,9 +75,42 @@ pub fn dir(home: &Path) -> std::path::PathBuf {
     home.join("agent")
 }
 
+/// The directory one *topic* talks in.
+///
+/// The panel stopped having one conversation when it stopped being one box on one page: an app
+/// object opens a conversation about that app, the skills zone opens one about skills, and a
+/// transcript that mixed them would answer a question about `todo` with the tail of an install.
+/// Each topic gets its own directory under `<home>/agent/`, so its transcript, its `llm.jsonl`
+/// and its session are the ones that belong to it.
+///
+/// The names are validated as slugs by the caller — they arrive from a query and reach a path.
+pub fn dir_for(home: &Path, topic: Option<&str>) -> std::path::PathBuf {
+    match topic {
+        None => dir(home),
+        Some(topic) => dir(home).join(topic),
+    }
+}
+
 /// Where its conversation file is — what the history route reads.
 pub fn history(home: &Path) -> std::path::PathBuf {
     AgentPaths::at(dir(home)).history()
+}
+
+/// The same, for one topic's conversation.
+pub fn history_for(home: &Path, topic: Option<&str>) -> std::path::PathBuf {
+    AgentPaths::at(dir_for(home, topic)).history()
+}
+
+/// The name a topic's turn is registered under in [`crate::cancel::Running`].
+///
+/// The untopiced conversation keeps [`TURN_KEY`], so a stop aimed at the page's own conversation
+/// still finds it. A topic's key carries the slug after a `:` — still not a slug itself, so it
+/// cannot collide with an app's own turn, which is registered under the app's name.
+pub fn turn_key(topic: Option<&str>) -> String {
+    match topic {
+        None => TURN_KEY.to_string(),
+        Some(topic) => format!("{TURN_KEY}:{topic}"),
+    }
 }
 
 /// The conditions one turn runs under, as the router decides them.
@@ -98,19 +131,54 @@ pub struct Terms {
 }
 
 /// Run one message through deepnest's own agent.
-pub fn answer(model: Arc<dyn Model>, home: &Path, ask: &Ask, terms: &Terms) -> Reply {
-    self::watched(model, home, ask, terms, &mut |_| {})
+pub fn answer(
+    model: Arc<dyn Model>,
+    home: &Path,
+    topic: Option<&str>,
+    ask: &Ask,
+    terms: &Terms,
+) -> Reply {
+    self::watched(model, home, topic, ask, terms, &mut |_| {})
+}
+
+/// What a conversation about one app is told that a conversation about skills is not.
+///
+/// The prompt is about installing skills, because that is the job this agent was built for. A
+/// question asked from an app object is a different question — why did this app fail, what does it
+/// do — and an agent handed a skills prompt and a question about `todo` would answer the prompt.
+/// The paragraph names the one thing the page already knows and the agent would otherwise have to
+/// be told in the message: which app, where it is, and where its log is.
+///
+/// It states the limit too. Starting and stopping are the page's routes; an agent reaching for them
+/// through a shell is a second path to the same supervisor, with a worse refusal story.
+fn focus_paragraph(home: &Path, slug: &str) -> String {
+    let dir = deepnest_apps::apps_dir(home).join(slug);
+    // Spelled here rather than through `logs::log_path` because that one takes a `Slug` and this
+    // one has a `&str` the caller already validated: one line of the same convention is cheaper
+    // than a parse whose failure would need an answer nobody can act on.
+    let log = home
+        .join(deepnest_apps::LOGS_DIR)
+        .join(format!("{slug}.log"));
+    format!(
+        "This conversation is about the app `{slug}`. Its directory is {} and the log deepnest \
+         wrote for its last run is {}. Read either when the question is about what this app does \
+         or why it failed. The app's lifecycle — start, stop, build, restart — is driven by the \
+         page's own controls and is not yours to call.",
+        dir.display(),
+        log.display()
+    )
 }
 
 /// The same turn, with the model's text handed to `on_text` as it is written.
 pub fn watched(
     model: Arc<dyn Model>,
     home: &Path,
+    topic: Option<&str>,
     ask: &Ask,
     terms: &Terms,
     on_text: &mut dyn FnMut(&str),
 ) -> Reply {
-    let paths = AgentPaths::at(dir(home));
+    let paths = AgentPaths::at(dir_for(home, topic));
     if let Err(error) = paths.ensure() {
         return Reply {
             status: 500,
@@ -197,7 +265,17 @@ pub fn watched(
     .with_skills(skills)
     .with_catalog(catalog.display().to_string())
     .with_tools(registry::names(&tools));
-    let system = panel_prompt(&context);
+    // Skills is the prompt's own subject; an app topic gets the same prompt plus the paragraph
+    // that says which app this is and where its evidence is. Both are built from the same context,
+    // so the fence, the tools and the skill rules cannot differ between them.
+    let system = match topic {
+        Some(slug) => format!(
+            "{}\n\n{}",
+            panel_prompt(&context),
+            focus_paragraph(home, slug)
+        ),
+        None => panel_prompt(&context),
+    };
 
     let mut agent = Agent::new(
         model,

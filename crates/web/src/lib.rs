@@ -439,31 +439,26 @@ const PAGE: &str = r#"<!doctype html>
 <body>
 <main class="sheet">
 
-  <div class="brand">
-    <h1>deepnest</h1>
-    <span class="tag">local-first app generator</span>
-  </div>
-
-  <!-- One line answers "is it ready, and what do I have". It replaces three sentences that said the
-       same thing in prose: a subtitle naming the port, a paragraph naming the model, and a line
-       naming the app count. -->
-  <p class="ready">
-    <span id="verdict" class="verdict @@VERDICT@@"><span class="pip"></span><span id="verdict-text">@@VERDICT_TEXT@@</span></span>
-    <span class="sep">·</span>
-    <span class="fact" id="model-fact"><code>@@MODEL@@</code></span>
-    <span class="sep">·</span>
-    <span class="fact" id="apps-fact">@@APPS_FACT@@</span>
-    <span class="sep">·</span>
-    <span class="fact"><code>127.0.0.1:@@PORT@@</code></span>
-  </p>
-
-  <!-- The model is a state, not a form. Set once, read forever; the form is behind the button. -->
-  <div class="model">
-    <span class="label">Model</span>
-    <span id="model-value" class="value@@MODEL_UNSET@@">@@MODEL@@</span>
-    <span class="spacer"></span>
-    <button id="model-change" class="btn quiet small" type="button">Change</button>
-  </div>
+  <!-- One band, not four boxes. What this is and where it answers, whether it has a model, what it
+       has, and the two presses that belong to the machine rather than to any one app. -->
+  <header class="band">
+    <div class="band-id">
+      <h1>deepnest</h1>
+      <span class="addr"><code>127.0.0.1:@@PORT@@</code></span>
+    </div>
+    <p class="ready">
+      <span id="verdict" class="verdict @@VERDICT@@"><span class="pip"></span><span id="verdict-text">@@VERDICT_TEXT@@</span></span>
+      <span class="sep">·</span>
+      <span id="model-fact" class="fact@@MODEL_UNSET@@"><code>@@MODEL@@</code></span>
+      <span class="sep">·</span>
+      <span id="apps-fact" class="fact">@@APPS_FACT@@</span><span id="apps-tally" class="fact"></span>
+    </p>
+    <div class="band-acts">
+      <button id="model-change" class="btn quiet small" type="button">Change model</button>
+      <button id="quit" class="btn quiet small" type="button">Quit</button>
+      <span id="quit-note" class="note"></span>
+    </div>
+  </header>
 
   <section id="first-run" class="first-run"@@FIRST_RUN_HIDDEN@@>
     <h2>Connect a model</h2>
@@ -486,13 +481,13 @@ const PAGE: &str = r#"<!doctype html>
     <code>~/.deepnest/deepnest.token</code> as a bearer credential.</p>
   </noscript>
 
-  <div class="sec-head">
-    <h2>Apps</h2>
-    <span id="apps-count" class="count">@@APPS_COUNT@@</span>
-  </div>
-  <div class="box">
+  <section class="zone">
+    <div class="zone-head">
+      <h2>Apps</h2>
+      <span id="apps-count" class="tally">@@APPS_COUNT@@</span>
+    </div>
     <div id="apps"><p class="note">Reading the app list…</p></div>
-    <details id="create-box" class="add-row">
+    <details id="create-box" class="create">
       <summary>+ New app</summary>
       <form id="create-form">
         <label for="new-slug">Name</label>
@@ -502,63 +497,61 @@ const PAGE: &str = r#"<!doctype html>
         <p class="row submit"><button class="btn primary" type="submit">Create</button></p>
       </form>
     </details>
-  </div>
-  <p id="apps-summary" class="note apps-note">@@APPS@@</p>
+  </section>
 
   <!-- Skills are read once a month, so they are one row until someone asks for the rest. What it
        holds is rendered here rather than fetched: a user edits a skill file and then looks at this
        page, and a listing that arrived a round trip later would hide the edit. -->
-  <section id="skills-section">
-    <details id="skills-box" class="box">
-      <summary id="skills-summary" class="skill-sum"><span class="caret">▸</span><span class="t">Skills</span><span id="skills-count" class="d">@@SKILLS_FACT@@</span></summary>
-      <div class="skills-body">
+  <section id="skills-section" class="zone">
+    <div class="zone-head">
+      <h2>Skills</h2>
+      <span id="skills-count" class="tally">@@SKILLS_FACT@@</span>
+    </div>
 @@SKILL_LIST@@
-        <!-- The prose sits under the list, not over it: what a skill is gets read once, and the
-             path a reader acts on belongs beside the sentence that explains it. -->
-        <div class="skill-foot">
-          <p id="skills-detail" class="note">@@SKILLS@@</p>
-          <p class="note">A skill is instructions the agent may choose to follow, installed at
-          <code>~/.deepnest/skills/&lt;name&gt;/SKILL.md</code> or as one Markdown file beside it. A skill
-          an <em>app</em> carries at <code>&lt;app&gt;/.agent/skills/</code> is not in this list: this
-          page belongs to no app, and one list of every app's skills would say each of them applies
-          everywhere.</p>
-        </div>
-      </div>
-    </details>
+    <!-- The prose sits under the list, not over it: what a skill is gets read once, and the path a
+         reader acts on belongs beside the sentence that explains it. -->
+    <div class="zone-foot">
+      <p id="skills-detail" class="note">@@SKILLS@@</p>
+      <p class="note">A skill is instructions the agent may choose to follow, installed at
+      <code>~/.deepnest/skills/&lt;name&gt;/SKILL.md</code> or as one Markdown file beside it. A skill
+      an <em>app</em> carries at <code>&lt;app&gt;/.agent/skills/</code> is not in this list: this
+      page belongs to no app, and one list of every app's skills would say each of them applies
+      everywhere.</p>
+    </div>
   </section>
 
-  <!-- The conversation an install press opens.
-       It is markup rather than something the script builds, for the same reason the app list is:
-       the box, the field and the stop are what this page is, and a reader who never ran the script
-       still sees where the press will put them. Hidden until a press, because until then there is
-       nothing to say in it — the transcript area, then the field, then one line of state under the
-       field, which is the shape every other conversation in deepnest already has. -->
-  <section id="agent" class="agent" hidden>
-    <div class="agent-head">
-      <h2 id="agent-title">Ask the agent</h2>
-      <span id="agent-topic" class="agent-topic"></span>
+  <!-- The conversation a press opens.
+       One component, moved to wherever the press was: inside an app object, or under the skill row
+       it belongs to. It is markup rather than something the script builds, for the same reason the
+       app list is — a reader who never ran the script still sees where the press will put them.
+       Hidden until a press, because until then there is nothing to say in it. -->
+  <section id="talk" class="talk" hidden>
+    <div class="talk-head">
+      <h2>Ask the agent</h2>
+      <span id="talk-topic" class="talk-topic"></span>
       <span class="spacer"></span>
-      <button id="agent-close" class="btn quiet small" type="button">Close</button>
+      <button id="talk-close" class="btn quiet small" type="button">Close</button>
     </div>
-    <div id="agent-log" class="agent-log" role="log" aria-live="polite"></div>
-    <form id="agent-form" class="agent-form">
-      <textarea id="agent-text" class="agent-text" rows="2" aria-label="Message"
+    <div id="talk-log" class="talk-log" role="log" aria-live="polite"></div>
+    <form id="talk-form" class="talk-form">
+      <textarea id="talk-text" class="talk-text" rows="2" aria-label="Message"
         placeholder="Tell the agent what to install, or anything else"></textarea>
       <p class="row submit">
-        <button id="agent-send" class="btn primary" type="submit">Send</button>
-        <button id="agent-stop" class="btn quiet small" type="button" disabled>Stop</button>
+        <button id="talk-send" class="btn primary" type="submit">Send</button>
+        <button id="talk-stop" class="btn quiet small" type="button" disabled>Stop</button>
       </p>
     </form>
-    <p id="agent-state" class="note agent-state" role="status" aria-live="polite"></p>
+    <p id="talk-state" class="note talk-state" role="status" aria-live="polite"></p>
   </section>
 
-  <!-- The way out. The `.app` declares `LSUIElement`, so it has no Dock icon and therefore no Dock
-       Quit item — the reason that key was held off for so long. This row is what replaces the item,
-       and it is the page's only press that cannot be re-run, so it asks before it sends. -->
-  <p class="row quit">
-    <button id="quit" class="btn quiet small" type="button">Quit deepnest</button>
-    <span id="quit-note" class="note"></span>
-  </p>
+  <!-- The paths, where they are found when they are wanted and not read past when they are not.
+       The way out moved to the band: it belongs to the machine, and a press that cannot be re-run
+       does not belong under six other presses. -->
+  <footer class="machine">
+    <p id="apps-summary" class="note">@@APPS@@</p>
+    <p class="note">Token <code>~/.deepnest/deepnest.token</code> · apps
+    <code>~/.deepnest/apps/</code> · logs <code>~/.deepnest/logs/</code></p>
+  </footer>
 
   <p id="status" class="note" role="status" aria-live="polite"></p>
 </main>
@@ -593,15 +586,13 @@ mod tests {
         assert!(page.contains(r#"<meta name="deepnest-port" content="4270">"#));
         assert!(page.contains("127.0.0.1:4270"));
         // Rendered, not fetched: a reader without script still learns these. The model is named
-        // twice — in the line of facts and on the model row — and both come from the same field.
+        // once, in the band that carries every fact about this machine. It used to be named twice
+        // — there and on a model box of its own — and a fact written in two places is a fact that
+        // can disagree with itself.
         assert!(
             page.contains(
-                r#"<span class="fact" id="model-fact"><code>deepseek-flash</code></span>"#
+                r#"<span id="model-fact" class="fact"><code>deepseek-flash</code></span>"#
             ),
-            "{page}"
-        );
-        assert!(
-            page.contains(r#"<span id="model-value" class="value">deepseek-flash</span>"#),
             "{page}"
         );
         assert!(page.contains("2 apps in /home/u/.deepnest/apps"), "{page}");
@@ -615,33 +606,35 @@ mod tests {
     #[test]
     fn the_page_is_the_shell_the_design_draws() {
         let page = page(&panel());
-        // The brand, and the one line that answers "is it ready, and what do I have".
-        assert!(page.contains(r#"<div class="brand">"#), "{page}");
+        // One band, not four boxes: what this is, where it answers, whether it has a model, what it
+        // has, and the two presses that belong to the machine rather than to any one app.
+        assert!(page.contains(r#"<header class="band">"#), "{page}");
+        assert!(page.contains(r#"<div class="band-id">"#), "{page}");
         assert!(page.contains(r#"<p class="ready">"#), "{page}");
         assert!(page.contains(r#"class="verdict ok""#), "{page}");
         assert!(
             page.contains(r#"<span id="verdict-text">Configured</span>"#),
             "{page}"
         );
-        // The model as a state with one button, rather than as a form standing open.
-        assert!(page.contains(r#"<div class="model">"#), "{page}");
         assert!(page.contains(r#"id="model-change""#), "{page}");
-        // A section heading that carries its own count.
-        assert!(page.contains(r#"<div class="sec-head">"#), "{page}");
+        assert!(page.contains(r#"id="quit""#), "{page}");
+        // Two zones of the same shape, each a heading that carries its own count.
+        assert!(page.contains(r#"<div class="zone-head">"#), "{page}");
         assert!(
-            page.contains(r#"<span id="apps-count" class="count">2</span>"#),
+            page.contains(r#"<span id="apps-count" class="tally">2</span>"#),
             "{page}"
         );
-        // The list is one box of rows, and the row that adds one is the last row of it.
-        assert!(page.contains(r#"<div class="box">"#), "{page}");
+        // The app list is a container the script fills, and the row that adds one is a details
+        // under it — not a fifth app-shaped row inside a box of rows.
+        assert!(page.contains(r#"<div id="apps">"#), "{page}");
         assert!(
-            page.contains(r#"<details id="create-box" class="add-row">"#),
+            page.contains(r#"<details id="create-box" class="create">"#),
             "{page}"
         );
-        // Skills are one row until someone asks for the rest.
-        assert!(page.contains(r#"class="skill-sum""#), "{page}");
+        // Skills are the same list, one row per skill.
+        assert!(page.contains(r#"<div class="skill-rows">"#), "{page}");
         assert!(
-            page.contains(r#"<span id="skills-count" class="d">1 installed</span>"#),
+            page.contains(r#"<span id="skills-count" class="tally">1 installed</span>"#),
             "{page}"
         );
     }
@@ -696,7 +689,7 @@ mod tests {
     fn the_skills_expansion_is_rows_with_the_prose_underneath() {
         let page = page(&panel());
         let rows = page.find(r#"<div class="skill-rows">"#).expect("no rows");
-        let foot = page.find(r#"<div class="skill-foot">"#).expect("no foot");
+        let foot = page.find(r#"<div class="zone-foot">"#).expect("no foot");
         assert!(
             rows < foot,
             "the explanation is above the list it explains: {page}"
@@ -751,9 +744,11 @@ mod tests {
             page.contains(r#"<span id="verdict-text">No model</span>"#),
             "{page}"
         );
-        // The value says what is missing instead of being blank, and says it in the warn colour.
+        // The fact says what is missing instead of being blank, and says it in the warn colour.
         assert!(
-            page.contains(r#"<span id="model-value" class="value unset">none yet</span>"#),
+            page.contains(
+                r#"<span id="model-fact" class="fact unset"><code>none yet</code></span>"#
+            ),
             "{page}"
         );
         // The form is the first thing on the page with no model configured, and closed with one:
@@ -781,11 +776,11 @@ mod tests {
             ..panel()
         });
         assert!(
-            page.contains(r#"<span id="apps-count" class="count">—</span>"#),
+            page.contains(r#"<span id="apps-count" class="tally">—</span>"#),
             "{page}"
         );
         assert!(
-            page.contains(r#"<span class="fact" id="apps-fact">no apps directory</span>"#),
+            page.contains(r#"<span id="apps-fact" class="fact">no apps directory</span>"#),
             "{page}"
         );
     }
@@ -829,27 +824,36 @@ mod tests {
         assert!(CSP.contains("style-src 'self'"), "{CSP}");
         assert!(!CSP.contains("style-src 'unsafe-inline'"), "{CSP}");
         // And the bytes the route serves are the ones the page draws.
-        assert!(STYLE.contains(".chip.running"), "{STYLE}");
+        assert!(STYLE.contains(".badge.running"), "{STYLE}");
     }
 
     #[test]
     fn a_path_is_text_on_the_row_and_not_a_band_across_it() {
         // `.mono` carried a background, which is right for a word inside a line and wrong for a
         // block: on the path line it painted a grey band the width of the card, which reads as
-        // progress rather than as where the app lives. The path now shares the row's one meta line
-        // with the template, appended as a text node after it.
+        // progress rather than as where the app lives. What the app is now sits in one span of its
+        // own on the collapsed line — the slug, the template, and where it lives — built as text,
+        // so nothing in a path can become markup.
         assert!(
-            SCRIPT.contains(r#"meta.appendChild(document.createTextNode(" · " + app.path))"#),
-            "the path is not appended to the row's meta line: {SCRIPT}"
+            SCRIPT.contains(r#"line.appendChild(whatLine);"#),
+            "what the app is is not on its collapsed line: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains(r#"what += " · " + app.path;"#),
+            "the path is not on the app's own line: {SCRIPT}"
         );
         assert!(!SCRIPT.contains(r#""note mono""#), "{SCRIPT}");
         assert!(
-            STYLE.contains(".who .meta"),
-            "nothing styles the class the script gives the meta line"
+            STYLE.contains(".app-what"),
+            "nothing styles the class the script gives the app's line"
         );
         assert!(
-            STYLE.contains("overflow-wrap: anywhere"),
-            "a path too long for the row would be cut instead of wrapped"
+            STYLE.contains("text-overflow: ellipsis"),
+            "a path too long for the line pushes the row's height around instead of being cut"
+        );
+        assert!(
+            SCRIPT.contains("whatLine.title = what;"),
+            "a cut path leaves the rest unreachable"
         );
     }
 
@@ -1192,7 +1196,7 @@ mod tests {
     #[test]
     fn the_install_press_opens_the_agent_rather_than_calling_the_install_route() {
         assert!(
-            SCRIPT.contains("return agentInstall(name, row);"),
+            SCRIPT.contains("return talkInstall(name, row);"),
             "the press does not open the conversation: {SCRIPT}"
         );
         assert!(
@@ -1272,7 +1276,7 @@ mod tests {
     fn a_finished_turn_reads_the_skills_section_again() {
         let turn = SCRIPT
             .lines()
-            .position(|line| line.contains("function agentTurn(text)"))
+            .position(|line| line.contains("function talkTurn(text)"))
             .unwrap();
         let read_somewhere = SCRIPT
             .lines()
@@ -1293,12 +1297,12 @@ mod tests {
         // script, because the box, the field and the stop are what a reader without script still
         // sees as the place this page talks to its agent.
         let page = page(&panel());
-        assert!(page.contains(r#"id="agent-log""#), "{page}");
-        assert!(page.contains(r#"id="agent-form""#), "{page}");
-        assert!(page.contains(r#"id="agent-text""#), "{page}");
-        assert!(page.contains(r#"id="agent-stop""#), "{page}");
+        assert!(page.contains(r#"id="talk-log""#), "{page}");
+        assert!(page.contains(r#"id="talk-form""#), "{page}");
+        assert!(page.contains(r#"id="talk-text""#), "{page}");
+        assert!(page.contains(r#"id="talk-stop""#), "{page}");
         // One line of state under the field, and no second place that says the same thing.
-        assert!(page.contains(r#"id="agent-state""#), "{page}");
+        assert!(page.contains(r#"id="talk-state""#), "{page}");
     }
 
     #[test]
@@ -4291,7 +4295,7 @@ mod tests {
             "the section the script re-reads is not the one the markup carries"
         );
         assert!(
-            PAGE.contains(r#"<section id="skills-section">"#),
+            PAGE.contains(r#"<section id="skills-section" class="zone">"#),
             "the script looks the section up by an id the markup does not have"
         );
         // The way out, which the bundle's `LSUIElement` makes load-bearing: with no Dock icon there
@@ -4352,15 +4356,18 @@ mod tests {
             SCRIPT.contains("/delete?confirm="),
             "the delete request would be refused for naming nothing"
         );
-        // Deleting is not one of the four verbs: those are re-runnable, and this is not, so it
-        // must not be in the set the state decides.
-        for verbs in [
-            r#"running: ["stop", "restart"]"#,
-            r#"stopped: ["start", "build"]"#,
-            r#"failed: ["start", "build"]"#,
-        ] {
-            assert!(SCRIPT.contains(verbs), "{verbs}");
-        }
+        // Deleting is not one of the verbs: those are re-runnable, and this one is not, so it is
+        // drawn after them and outside the set the state decides.
+        let verbs = SCRIPT
+            .find(r#"(app.state === "running" ? ["stop", "restart"] : ["build"])"#)
+            .expect("the verbs inside an object are not decided by the state");
+        let deleting = SCRIPT
+            .find(r#"button("delete", "btn quiet small danger""#)
+            .expect("there is no delete control, so this test is stale");
+        assert!(
+            verbs < deleting,
+            "delete is drawn among the verbs a state can re-run"
+        );
     }
 
     #[test]
@@ -4375,16 +4382,14 @@ mod tests {
             "every app still gets the same four verbs, whatever state it is in"
         );
         assert!(
-            SCRIPT.contains(r#"running: ["stop", "restart"]"#),
-            "a running app is offered the verbs that apply to a stopped one"
+            SCRIPT.contains(r#"(app.state === "running" ? ["stop", "restart"] : ["build"])"#),
+            "the verbs inside an object are not decided by whether it is running"
         );
+        // Start left that set: it is the collapsed line's one press for an app that is not
+        // running, and offering it again under the object would be one press drawn twice.
         assert!(
-            SCRIPT.contains(r#"stopped: ["start", "build"]"#),
-            "a stopped app is offered Stop, which answers `stopped` having done nothing"
-        );
-        assert!(
-            SCRIPT.contains(r#"failed: ["start", "build"]"#),
-            "a failed app is not offered a restart before its reason has been read"
+            SCRIPT.contains(r#"return button("Start", "btn primary small""#),
+            "an app that is not running has no press that starts it"
         );
         // A failure carries the reason the supervisor recorded, on the row it belongs to: that one
         // fact decides whether the next press is Start or a look at the log, and it used to arrive
@@ -4400,27 +4405,22 @@ mod tests {
         // `GET /app/<slug>/` answers `503` in plain text for an app that is not running, so "Open"
         // was a link to an error page — the first control on the row and the one that could not
         // work. The word stays where it was, so a row does not change shape between states.
+        // The press is the state's and is decided before it is drawn: an app that is stopped or
+        // failed gets Start, and anything else gets the door. A supervisor that answered nothing is
+        // not evidence the app is down, so the link stays where it may work.
         let guard = SCRIPT
-            .find("if (running || !known) {")
-            .expect("the link is drawn without asking whether anything is listening");
+            .find(r#"if (app.state !== "stopped" && app.state !== "failed") {"#)
+            .expect("the press is drawn without asking what state the app is in");
         let href = SCRIPT
             .find(r#"open.href = "/app/""#)
             .expect("the link has no target, so this test is stale");
         assert!(
             guard < href,
-            "the href is set before the state is consulted, so every row links to the app"
+            "the href is set before the state is consulted, so a stopped app links to a 503"
         );
         assert!(
-            SCRIPT.contains(r#"shut.title = "not running — start it first";"#),
-            "a row that is not running says why its Open is not a link"
-        );
-        // And it looks unavailable rather than merely being one: a span styled to *look* disabled
-        // and a disabled button read the same to a pointer and differently to everything else —
-        // the accessibility tree, the keyboard, and any reader asking why the press does nothing.
-        assert!(
-            SCRIPT.contains(r#"var shut = element("button", "btn off small", "Open");"#)
-                && SCRIPT.contains("shut.disabled = true;"),
-            "the Open of an app that is not running is not a disabled control"
+            SCRIPT.contains(r#"return button("Start", "btn primary small""#),
+            "an app that cannot be opened is offered no press that starts it"
         );
     }
 
@@ -4436,24 +4436,24 @@ mod tests {
             ),
             "the chip is drawn without checking that there is a state to draw"
         );
-        let chip = SCRIPT
-            .find("function stateChip(app) {")
-            .expect("the state chip has no definition this test can reach");
-        let body = &SCRIPT[chip..];
+        let badge = SCRIPT
+            .find("function stateBadge(app) {")
+            .expect("the state badge has no definition this test can reach");
+        let body = &SCRIPT[badge..];
         let none = body
             .find("return null;")
-            .expect("an unknown state still produces a chip, and a chip is a claim");
+            .expect("an unknown state still produces a badge, and a badge is a claim");
         let built = body
-            .find(r#"element("span", "chip ""#)
-            .expect("the chip is never built, so this test is stale");
+            .find(r#"element("span", "badge ""#)
+            .expect("the badge is never built, so this test is stale");
         assert!(
             none < built,
-            "the chip is built before the state is checked, so an unknown state draws one"
+            "the badge is built before the state is checked, so an unknown state draws one"
         );
-        // The fallback list exists and is the one that keeps every verb.
+        // And the unknown state keeps the press the page can still honestly offer: the door.
         assert!(
-            SCRIPT.contains("var VERBS_UNKNOWN = [\"build\", \"start\", \"stop\", \"restart\"];"),
-            "an unknown state is drawn with fewer verbs than the server would accept"
+            SCRIPT.contains(r#"if (app.state !== "stopped" && app.state !== "failed") {"#),
+            "an unknown state is drawn as one that needs starting, which is a guess"
         );
     }
 
