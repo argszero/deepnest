@@ -318,14 +318,15 @@ fn skill_markup(panel: &Panel) -> String {
         for offered in &panel.skill_offered {
             let blocked = offered.why_not.is_some();
             out.push_str(&format!(
-                "          <div class=\"skill-row{}\"{}>\n",
+                "          <div class=\"skill-row{}{}\" data-offer=\"{}\">\n",
                 if blocked { " off" } else { "" },
-                match &offered.why_not {
-                    // The hook the page's script binds a press to. An entry deepnest cannot fetch
-                    // gets none: the reason under it is all there is to do about it.
-                    Some(_) => String::new(),
-                    None => format!(" data-offer=\"{}\"", escape(&offered.name)),
-                }
+                // The hook the page's script binds a press to. It is on every offered row now:
+                // the press does not run the catalog's installer any more, it opens a conversation
+                // with the agent — and an entry the catalog says nothing about is precisely the one
+                // that needs one. A row with a name and no way to press it was the dead end this
+                // whole change is about.
+                "",
+                escape(&offered.name)
             ));
             out.push_str("            <div class=\"what\">\n");
             out.push_str(&format!(
@@ -346,16 +347,12 @@ fn skill_markup(panel: &Panel) -> String {
                 ),
             }
             out.push_str("            </div>\n");
-            if blocked {
-                // A disabled press rather than no press: the row already says the catalog carries
-                // this skill, and a row with no control at all would read as a fact about the
-                // catalog rather than as something this page will not do.
-                out.push_str(
-                    "            <div class=\"acts\"><button class=\"btn small off\" type=\"button\" disabled>Install</button></div>\n",
-                );
-            } else {
-                out.push_str("            <div class=\"acts\"></div>\n");
-            }
+            // The press is the script's, on every row. The markup carries no disabled button for
+            // a blocked entry any more: the one control that used to sit there saying "Install"
+            // and doing nothing was the page admitting it could not finish the job. What it does
+            // now — open the conversation with the agent — is the same press for every row, so it
+            // is bound in one place.
+            out.push_str("            <div class=\"acts\"></div>\n");
             out.push_str("          </div>\n");
         }
         out.push_str("        </div>\n");
@@ -528,6 +525,31 @@ const PAGE: &str = r#"<!doctype html>
         </div>
       </div>
     </details>
+  </section>
+
+  <!-- The conversation an install press opens.
+       It is markup rather than something the script builds, for the same reason the app list is:
+       the box, the field and the stop are what this page is, and a reader who never ran the script
+       still sees where the press will put them. Hidden until a press, because until then there is
+       nothing to say in it — the transcript area, then the field, then one line of state under the
+       field, which is the shape every other conversation in deepnest already has. -->
+  <section id="agent" class="agent" hidden>
+    <div class="agent-head">
+      <h2 id="agent-title">Ask the agent</h2>
+      <span id="agent-topic" class="agent-topic"></span>
+      <span class="spacer"></span>
+      <button id="agent-close" class="btn quiet small" type="button">Close</button>
+    </div>
+    <div id="agent-log" class="agent-log" role="log" aria-live="polite"></div>
+    <form id="agent-form" class="agent-form">
+      <textarea id="agent-text" class="agent-text" rows="2" aria-label="Message"
+        placeholder="Tell the agent what to install, or anything else"></textarea>
+      <p class="row submit">
+        <button id="agent-send" class="btn primary" type="submit">Send</button>
+        <button id="agent-stop" class="btn quiet small" type="button" disabled>Stop</button>
+      </p>
+    </form>
+    <p id="agent-state" class="note agent-state" role="status" aria-live="polite"></p>
   </section>
 
   <!-- The way out. The `.app` declares `LSUIElement`, so it has no Dock icon and therefore no Dock
@@ -1137,26 +1159,146 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_deepnest_will_not_fetch_says_why_and_offers_no_press() {
-        // A press here could only run something the catalog did not describe, and a row with no
-        // press and no reason would read as a button that is broken rather than as one absent.
+    fn an_entry_the_catalog_cannot_fetch_still_gets_the_agents_press() {
+        // The dead end this change is about: a name, a description, and nothing the panel could
+        // run. The press used to be a disabled button under a sentence saying deepnest could not
+        // fetch it — which was true of the *catalog* and false of the machine, because an agent
+        // can go and find what the catalog does not know.
         let page = page(&Panel {
             skill_offered: vec![Offered {
                 name: "baoyu-design".to_string(),
                 description: "Designs".to_string(),
-                why_not: Some("it names no `repo`, so deepnest cannot fetch it".to_string()),
+                why_not: Some("it names no `repo`, so the agent has to find it".to_string()),
             }],
             ..panel()
         });
-        assert!(!page.contains("data-offer"), "{page}");
-        assert!(page.contains("it names no `repo`"), "{page}");
-        // Tinted, and carrying a press that cannot be made: a row with no control at all would
-        // read as a fact about the catalog rather than as something this page will not do.
-        assert!(page.contains(r#"<div class="skill-row off">"#), "{page}");
+        // The hook the script binds its press to, on this row like any other.
         assert!(
-            page.contains(r#"class="btn small off" type="button" disabled"#),
+            page.contains(r#"<div class="skill-row off" data-offer="baoyu-design">"#),
             "{page}"
         );
+        assert!(page.contains("it names no `repo`"), "{page}");
+        // And no press in the markup at all: the script draws it, exactly as it does for a row the
+        // catalog *can* describe. One press, one behaviour, one place it is bound.
+        assert!(!page.contains("disabled>Install"), "{page}");
+        assert!(!page.contains("btn small off"), "{page}");
+    }
+
+    /// The press opens a conversation instead of calling an install route.
+    ///
+    /// The route it used to call is still there and still right for an Update: `installer::install`
+    /// writes the file and says which happened. What it cannot do is *find* an entry the catalog
+    /// only names, and that is the case the press exists for now.
+    #[test]
+    fn the_install_press_opens_the_agent_rather_than_calling_the_install_route() {
+        assert!(
+            SCRIPT.contains("return agentInstall(name, row);"),
+            "the press does not open the conversation: {SCRIPT}"
+        );
+        assert!(
+            !SCRIPT.contains(r#"return askRefresh(name, row, press, "Install");"#),
+            "the press still runs the catalog's installer: {SCRIPT}"
+        );
+        // The Update press on an installed skill is a different job and keeps the route: it is
+        // refreshing a file this machine already has.
+        assert!(
+            SCRIPT.contains(
+                r#"return askRefresh(row.getAttribute("data-skill"), row, press, verb);"#
+            ),
+            "the update press lost its route: {SCRIPT}"
+        );
+    }
+
+    /// The three routes the box talks to, and the one thing the page must never do with them: put
+    /// the token in a URL.
+    #[test]
+    fn the_agent_box_asks_for_events_and_stops_without_a_body() {
+        assert!(SCRIPT.contains(r#"var AGENT = "/api/agent";"#), "{SCRIPT}");
+        assert!(
+            SCRIPT.contains(r#"var AGENT_CANCEL = "/api/agent/cancel";"#),
+            "{SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains(r#"var AGENT_HISTORY = "/api/agent/history";"#),
+            "{SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains(r#"fetch(AGENT + "?stream=1""#),
+            "the turn is not asked for as a stream: {SCRIPT}"
+        );
+        // A refusal is answered as JSON before a turn starts, so the reply's content type is what
+        // decides how it is read; a page that assumed a stream would show a 412 as an empty answer.
+        assert!(
+            SCRIPT.contains("function wantsEvents(response)"),
+            "{SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("api(AGENT_CANCEL, { method: \"POST\" })"),
+            "the stop is posted: {SCRIPT}"
+        );
+        // No body on the stop: the route refuses one, and `{}` here is what "pressing stop does not
+        // stop" was made of once already.
+        assert!(
+            !SCRIPT.contains("api(AGENT_CANCEL, { method: \"POST\", body"),
+            "the stop is posting a body the route refuses: {SCRIPT}"
+        );
+        // The token travels as a header, never as part of a path.
+        assert!(
+            !SCRIPT.contains("/api/agent?token"),
+            "the token is in a URL: {SCRIPT}"
+        );
+    }
+
+    /// No model is a fix on this page, not a dead end: the box says so and opens the form.
+    #[test]
+    fn a_turn_with_no_model_points_at_the_form_that_configures_one() {
+        assert!(
+            SCRIPT.contains("error.status === 412"),
+            "the first-run refusal is not told apart from a fault: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("firstRun.hidden = false;"),
+            "the form stays shut with no model: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains(r#"fill in the form above, then press Install again"#),
+            "{SCRIPT}"
+        );
+    }
+
+    /// After a turn, the skills section is read again rather than patched: an install writes a
+    /// directory under the skills root, and that section is a render of what is there.
+    #[test]
+    fn a_finished_turn_reads_the_skills_section_again() {
+        let turn = SCRIPT
+            .lines()
+            .position(|line| line.contains("function agentTurn(text)"))
+            .unwrap();
+        let read_somewhere = SCRIPT
+            .lines()
+            .any(|line| line.trim() == "return rereadSkills();");
+        assert!(read_somewhere, "no turn ever re-reads the section");
+        assert!(
+            SCRIPT
+                .lines()
+                .skip(turn)
+                .any(|line| line.contains("return rereadSkills();")),
+            "the re-read is not after the turn was added"
+        );
+    }
+
+    #[test]
+    fn the_panel_carries_the_conversation_an_install_press_opens() {
+        // The press has nowhere to put a turn unless the page carries one. Markup rather than
+        // script, because the box, the field and the stop are what a reader without script still
+        // sees as the place this page talks to its agent.
+        let page = page(&panel());
+        assert!(page.contains(r#"id="agent-log""#), "{page}");
+        assert!(page.contains(r#"id="agent-form""#), "{page}");
+        assert!(page.contains(r#"id="agent-text""#), "{page}");
+        assert!(page.contains(r#"id="agent-stop""#), "{page}");
+        // One line of state under the field, and no second place that says the same thing.
+        assert!(page.contains(r#"id="agent-state""#), "{page}");
     }
 
     #[test]

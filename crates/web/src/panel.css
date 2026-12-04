@@ -746,6 +746,128 @@ details[open] > .skill-sum .caret {
   margin-top: var(--dn-space-xl);
 }
 
+/* ---- the conversation an install press opens ------------------------------------------------ */
+
+/* A box under the skills it belongs to, drawn like every other box on this page: the transcript is
+ * the canvas, the field is under it, and one line of state is under the field. Nothing here is a
+ * second log or a second status — a turn's progress is that one line, and what the agent said is
+ * the transcript. */
+.agent {
+  margin: var(--dn-space-4xl) 0 0;
+  border: 1px solid var(--dn-line);
+  border-radius: var(--dn-radius-l);
+  background: var(--dn-surface);
+  overflow: hidden;
+}
+
+.agent-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dn-space-xs);
+  padding: var(--dn-space-s) var(--dn-space-m);
+  border-bottom: 1px solid var(--dn-line-soft);
+}
+
+.agent-head h2 {
+  margin: 0;
+  font-size: var(--dn-text-ui);
+  font-weight: 600;
+  color: var(--dn-ink);
+}
+
+/* What the box is about, in the catalog's own spelling of the name: the row that opened it is
+ * above, and a press that opened a conversation about one of nine rows should say which. */
+.agent-head .agent-topic {
+  font: var(--dn-text-meta) / var(--dn-leading-solid) var(--dn-mono);
+  color: var(--dn-ink-4);
+}
+
+.agent-head .spacer {
+  flex: 1;
+}
+
+/* The transcript scrolls rather than the page: a turn can run to dozens of lines, and a page that
+ * grew with it would move the field out from under the pointer that is about to use it again. */
+.agent-log {
+  max-height: 22rem;
+  overflow-y: auto;
+  padding: var(--dn-space-m);
+}
+
+/* Emptied rather than hidden by the script, so a fresh box is a head and a field and no band of
+ * empty ground between them. */
+.agent-log:empty {
+  display: none;
+}
+
+.agent-row {
+  margin: 0 0 var(--dn-space-m);
+}
+
+.agent-row:last-child {
+  margin-bottom: 0;
+}
+
+/* An answer arrives as text with newlines in it and grows a character at a time; `pre-wrap` is what
+ * makes the first visible and `anywhere` what stops a long path from widening the box. */
+.agent-row .said {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--dn-text-body);
+  line-height: var(--dn-leading);
+  color: var(--dn-ink-1);
+}
+
+/* What was asked is the quieter half of the pair: the answer is what a reader came for, and the
+ * question is there to say what it is answering. */
+.agent-row.you .said {
+  color: var(--dn-ink-3);
+}
+
+/* A line this page wrote about a turn it could not finish, in the page's warning colour so it
+ * cannot be read as something the agent claimed. */
+.agent-row.page .said {
+  font-size: var(--dn-text-meta);
+  color: var(--dn-warn-ink);
+}
+
+.agent-form {
+  border-top: 1px solid var(--dn-line-soft);
+  padding: var(--dn-space-m);
+}
+
+.agent-form .row.submit {
+  margin-top: var(--dn-space-s);
+}
+
+.agent-text {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  resize: vertical;
+  padding: 7px 12px;
+  border: 1px solid var(--dn-line-strong);
+  border-radius: var(--dn-radius-m);
+  background: var(--dn-surface);
+  color: var(--dn-ink-1);
+  font: var(--dn-text-body) / var(--dn-leading) var(--dn-sans);
+}
+
+.agent-text:focus-visible {
+  outline: none;
+  box-shadow: var(--dn-focus);
+}
+
+.agent-state {
+  margin: 0;
+  padding: 0 var(--dn-space-m) var(--dn-space-m);
+}
+
+.agent-state.warn,
+.agent-state.bad {
+  color: var(--dn-warn-ink);
+}
+
 /* ---- text --------------------------------------------------------------------------------- */
 
 p {
