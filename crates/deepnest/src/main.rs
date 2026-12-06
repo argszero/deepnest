@@ -25,6 +25,15 @@
 //! machine running them. A browser that will not take the URL is one line on stderr, not a failed
 //! start — the panel is this program's whole interface and the address is printed either way.
 //!
+//! **On macOS the run also has an icon in the menu bar** ([`deepnest::menubar`]). The bundle
+//! declares itself a background app, which takes the Dock icon away, and an app with neither a Dock
+//! icon nor a window is one with nowhere on the desktop to click: closing the tab would leave a
+//! server running that only an address on a terminal nobody is looking at can reach. The item opens
+//! the panel again and asks for the same stop the panel's quit row asks, and the wait below hands
+//! its run loop a slice each time it looks for that request. It is installed only when this run was
+//! allowed to touch the desktop, because `--no-open` is what the end-to-end tests pass and a test
+//! must not leave an icon in the menu bar of the machine running it.
+//!
 //! The one piece of state this process owns beyond the port is the **supervisor**: the apps it
 //! started. It is built here, it lives as long as the process, and it is **run down on the way
 //! out**: a stop request sets a flag ([`deepnest::stop`]), and the thread that waited on that flag
@@ -297,9 +306,32 @@ fn serve(opening: Opening) -> Result<(), Failure> {
     // `server::start` returned above, so the page a browser lands on is served rather than raced.
     report(opening.show(&Desktop, &running.url()), &running.url());
 
+    // The menu-bar item, where the platform has one, and installed here rather than earlier because
+    // this is the first point at which the run is known to have started: an icon that appeared
+    // before the port was taken would be an icon for a start that failed. `--no-open` is the switch
+    // that keeps it out of a run that was told to touch nothing on the desktop.
+    #[cfg(target_os = "macos")]
+    let menubar = match opening {
+        Opening::Browser => deepnest::menubar::Menubar::install(&running.url()),
+        Opening::Never => None,
+    };
+
     // The listener runs on its own thread; this one waits for the process to be asked to stop. The
     // wait is a poll of a flag, because a signal handler may not do more than record the request —
     // what it means is decided here, where taking a lock and joining a thread are allowed.
+    //
+    // On macOS the same poll also gives the application's run loop a slice, because the status item
+    // is clicked through that queue: an item nobody pumps is an icon that shows and does nothing.
+    // Where there is no item — another platform, a session with no window server — this is the wait
+    // this binary had before, unchanged.
+    #[cfg(target_os = "macos")]
+    stop::wait_until(|| {
+        if let Some(menubar) = &menubar {
+            menubar.pump();
+        }
+        stop::asked()
+    });
+    #[cfg(not(target_os = "macos"))]
     stop::wait();
 
     // One line, because the terminal that pressed Ctrl-C is the only place anyone can see that the

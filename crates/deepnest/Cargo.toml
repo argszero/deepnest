@@ -42,3 +42,15 @@ toml = "0.8"
 # is a real dependency now — a message carries its files as base64.)
 [dev-dependencies]
 sha1 = "0.10"
+
+# The menu-bar item, on macOS only. A background app's entry point is a status item, and the
+# platform's own is reached through `objc2` rather than a cross-platform tray crate: the tray crates
+# bring an event loop this process does not have and cannot start, while a status item needs three
+# objects and a run-loop pump (`src/menubar.rs`). Every other leg skips this section, so a Windows or
+# Linux build neither compiles it nor carries the dependency — `crates/bundle` already declares this
+# process a background app on macOS alone, and the icon is that platform's answer to having no Dock.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage", "NSMenu", "NSMenuItem", "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem"] }
+objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
+objc2-foundation = { version = "0.3", features = ["NSObject", "NSString"] }

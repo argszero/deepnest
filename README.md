@@ -82,7 +82,9 @@ Gatekeeper checks a copy the first time it runs, and both halves have to hold: t
 
 **If you downloaded `v0.1.3` or earlier**, that build was ad-hoc signed and not notarized, and current macOS will refuse it. Download the latest release instead. The System Settings path some older instructions mention still exists for such a copy — double-click, dismiss the refusal with **Done**, then **System Settings → Privacy & Security → Security → Open Anyway** — but it is a workaround for a build this project no longer publishes, and right-click → **Open** has not been on the menu since macOS 15.
 
-The app has no Dock icon, on purpose. deepnest is a server: the page in your browser is its whole interface, and it never draws a window of its own. A macOS app that never checks in with the window server leaves the Dock bouncing an icon for a launch it is waiting to see finish, so the bundle declares itself a background app instead. That takes the Dock's **Quit** item with the icon, so the way out is **Quit deepnest** at the foot of the panel — it stops every app deepnest started on the way out. Closing the browser tab does not stop it.
+The app has no Dock icon, on purpose. deepnest is a server: the page in your browser is its whole interface, and it never draws a window of its own. An app that keeps a launch waiting for a window it never opens leaves the Dock bouncing, so the bundle declares itself a background app instead, and the Dock stays out of the way.
+
+What replaces the Dock icon is an **icon in the menu bar** — a box, among the status icons at the right. Its menu has **Open deepnest**, which brings the panel back after you close the tab, and **Quit deepnest**, which stops every app deepnest started on the way out. The panel's own **Quit deepnest** at the foot of the page asks for the same stop, for when the menu bar is hidden. Closing the browser tab does not stop deepnest.
 
 ## The name
 
