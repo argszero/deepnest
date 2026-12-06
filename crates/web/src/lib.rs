@@ -4299,8 +4299,10 @@ mod tests {
             "the script looks the section up by an id the markup does not have"
         );
         // The way out, which the bundle's `LSUIElement` makes load-bearing: with no Dock icon there
-        // is no Quit item, and a page whose button the markup does not carry would be a program
-        // with no way to stop it short of `kill`.
+        // is no Dock Quit item. The menu-bar item (`crates/deepnest/src/menubar.rs`) is the other
+        // one, and it is macOS's alone — a full-screen app, a hidden menu bar, another platform and
+        // any session with no window server all lack it. A page whose button the markup does not
+        // carry would be a program with no way to stop it short of `kill` in every one of those.
         assert!(
             PAGE.contains(r#"id="quit""#),
             "the page carries no quit control, so a hidden app has no way to be stopped"

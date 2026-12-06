@@ -39,6 +39,8 @@ pub mod history;
 pub mod home;
 pub mod homeagent;
 pub mod install;
+#[cfg(target_os = "macos")]
+pub mod menubar;
 pub mod model;
 pub mod open;
 pub mod payload;

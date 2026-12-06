@@ -518,11 +518,12 @@ mod tests {
         assert!(plist.contains(&format!(
             "<key>LSMinimumSystemVersion</key>\n\t<string>{MINIMUM_SYSTEM_VERSION}</string>"
         )));
-        // The process is a server that never connects to the window server, so as a foreground app
-        // it is one the system waits to check in with and never sees do it: the Dock bounces an
-        // icon for a launch that does not finish for as long as the run lasts. Hidden instead of
-        // foreground, and the panel carries a quit row because the Dock's Quit item goes with the
-        // icon — the two are one change, and the row is tested where it is served.
+        // A server with no window to put behind a Dock icon: as a foreground app the system waits
+        // for a launch to finish and never sees it happen, so the Dock bounces an icon for as long
+        // as the run lasts. Hidden instead of foreground. What stands where that icon would have
+        // been is the menu-bar item (`crates/deepnest/src/menubar.rs`, macOS only), and the panel
+        // carries a quit row because the Dock's Quit item went with the icon — the row is tested
+        // where it is served.
         assert!(plist.contains("<key>LSUIElement</key>\n\t<string>true</string>"));
         assert!(plist.starts_with("<?xml version=\"1.0\""));
         assert!(plist.trim_end().ends_with("</plist>"));
