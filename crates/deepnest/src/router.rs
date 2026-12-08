@@ -805,7 +805,9 @@ impl Router {
     /// `None` for the app, and that is the scope worth stating rather than assuming: this page
     /// belongs to no app, so its list is the user's skills only. A skill living inside an app is
     /// invisible here by design, which the page has to say out loud — otherwise "my app's skill
-    /// does not show up" is the next bug report about a deliberate read.
+    /// does not show up" is the next bug report about a deliberate read. It is in that app's own
+    /// entry in the listing instead, refusals and all, which is the only place an app's own skill
+    /// is reported at all.
     ///
     /// The loader cannot fail loudly: a root that cannot be read comes back as a `skipped` entry
     /// with its reason, and that entry is exactly what the second list is for.
@@ -1111,11 +1113,11 @@ impl Router {
             );
         };
         let shown = dir.display().to_string();
-        // Where the logs are, taken once for the whole listing: an app's own log is what makes an
-        // expanded object say why it failed, and reading it is bounded by bytes in
-        // `deepnest_apps::tail`. `None` when this process has no home, which is the same case in
-        // which it has nothing to log to.
-        let logs_home = self
+        // Where this process's home is, taken once for the whole listing: an app's own log is what
+        // makes an expanded object say why it failed, and reading it is bounded by bytes in
+        // `deepnest_apps::tail`, while its own skills are read from the home beside it. `None` when
+        // this process has no home, which is the same case in which it has neither to read.
+        let home = self
             .lifecycle
             .as_ref()
             .map(|lifecycle| lifecycle.home.clone());
@@ -1158,13 +1160,22 @@ impl Router {
                                     }))
                                     .collect::<Vec<_>>()),
                             );
+                            // The skills it carries for its own agent, and what it wrote that the
+                            // loader would not take. This is the only place an app's own skill is
+                            // reported at all: the two prompt builders that load them take the
+                            // loaded ones and nothing else, and the panel's Skills section is the
+                            // user's by design.
+                            entry.insert(
+                                "skills".to_string(),
+                                app_skills(home.as_deref(), &app.dir),
+                            );
                             // The last lines it wrote when it ran, so a failed object carries its
                             // own evidence instead of pointing at a file the reader has to open in
                             // another program. `null` is an app that has never run — a different
                             // fact from an empty log, and the page says them differently.
                             entry.insert(
                                 "log".to_string(),
-                                match &logs_home {
+                                match &home {
                                     Some(home) => match deepnest_apps::tail(
                                         &deepnest_apps::log_path(home, &app.slug),
                                         LOG_LINES,
@@ -2684,6 +2695,54 @@ fn started(slug: &Slug, outcome: Result<State, StartError>) -> Response {
     }
 }
 
+/// One app's own skills, and the entries the loader refused, as its listing entry says them.
+///
+/// The app's own root only: `~/.deepnest/skills/` is the user's, is on the panel's Skills section
+/// already, and a copy of it inside every app would read as one skill per app. What is here is what
+/// the app itself carries.
+///
+/// The refusal list is the reason this exists. `crates/skills` reports what it cannot use rather
+/// than dropping it, and the two prompt builders that load an app's skills take the loaded ones and
+/// throw the rest away — so a typo in an app's own skill used to cost the agent that skill with
+/// nothing anywhere saying why. A refused entry is not a broken skill: the others still load, and
+/// this is a second list beside theirs rather than an error in place of them.
+///
+/// `None` is "cannot say", which is what no home means here, and a different fact from an app that
+/// carries no skills of its own.
+fn app_skills(home: Option<&Path>, app: &Path) -> Value {
+    let Some(home) = home else {
+        return Value::Null;
+    };
+    let root = deepnest_skills::app_root(app);
+    let loaded = deepnest_skills::load(home, Some(app));
+    json!({
+        "root": root.display().to_string(),
+        "loaded": loaded
+            .skills
+            .iter()
+            // The user's skills come back from the same call, and they win a name collision, so
+            // the source is what separates this app's own from the ones it merely shares.
+            .filter(|skill| skill.source == deepnest_skills::Source::App)
+            .map(|skill| json!({
+                "name": skill.name,
+                "description": skill.description,
+                "path": skill.path.display().to_string(),
+            }))
+            .collect::<Vec<_>>(),
+        "skipped": loaded
+            .skipped
+            .iter()
+            // A root that cannot be read is reported against the root itself, so this covers both
+            // an entry that is not a skill and a `.agent/skills` that would not open.
+            .filter(|skipped| skipped.path.starts_with(&root))
+            .map(|skipped| json!({
+                "path": skipped.path.display().to_string(),
+                "reason": skipped.reason,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
 /// What is true about an app's process, as the fields every answer about one carries.
 ///
 /// `None` is "this process cannot be asked" — a router started without a lifecycle — and it is
@@ -3395,6 +3454,60 @@ mod tests {
             .find(|app| app["slug"] == slug)
             .unwrap_or_else(|| panic!("{slug} is not in {listing}"))
             .clone()
+    }
+
+    #[test]
+    fn an_apps_own_skills_and_the_ones_it_wrote_wrongly_are_both_in_its_listing_entry() {
+        // The reason the field exists: both prompt builders that load an app's skills take the
+        // loaded ones and drop the rest, so before this a typo in an app's own skill made the agent
+        // lose it with nothing anywhere saying why. The user's skills are not repeated per app —
+        // they are the panel's own section, and a copy inside every app would read as one skill per
+        // app.
+        let scratch = Scratch::new("app-skills");
+        scratch.app("notes", "Notes");
+        let own = deepnest_skills::app_root(&scratch.apps().join("notes"));
+        let good = own.join("release-notes");
+        std::fs::create_dir_all(&good).unwrap();
+        std::fs::write(
+            good.join(deepnest_skills::SKILL_FILE),
+            "---\nname: release-notes\ndescription: Use when asked for a changelog.\n---\n\nBody.\n",
+        )
+        .unwrap();
+        // A directory with no SKILL.md inside is the shape the loader cannot use, and the one a
+        // half-created skill leaves behind.
+        std::fs::create_dir_all(own.join("half-made")).unwrap();
+        // A user skill of another name, which must not turn up under the app.
+        scratch.skill("mine", "The user's own.");
+
+        let router = supervised(&scratch);
+        let listing = body(&router.respond(&authorized_get("/api/apps")).complete());
+        let app = listed(&listing, "notes");
+        let skills = &app["skills"];
+
+        assert_eq!(skills["root"], own.display().to_string(), "{listing}");
+        let loaded = skills["loaded"].as_array().expect("no loaded list");
+        let names: Vec<&str> = loaded.iter().filter_map(|s| s["name"].as_str()).collect();
+        assert_eq!(names, ["release-notes"], "{listing}");
+        assert_eq!(
+            loaded[0]["path"],
+            good.join(deepnest_skills::SKILL_FILE).display().to_string(),
+            "{listing}"
+        );
+
+        let skipped = skills["skipped"].as_array().expect("no refused list");
+        assert_eq!(skipped.len(), 1, "{listing}");
+        assert_eq!(
+            skipped[0]["path"],
+            own.join("half-made").display().to_string(),
+            "{listing}"
+        );
+        assert!(
+            skipped[0]["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("SKILL.md"),
+            "the refusal does not say what is missing: {listing}"
+        );
     }
 
     #[test]

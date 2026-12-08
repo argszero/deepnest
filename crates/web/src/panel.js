@@ -294,6 +294,44 @@
     }
     body.appendChild(agents);
 
+    // What it carries for its own agent, and what it wrote that the loader would not take. The
+    // second list is why the section exists: a refused skill is one the agent silently does not
+    // get, so "my app's skill does nothing" has to be answerable on the page where the app is. The
+    // user's skills are not here — they are the page's own Skills section, and a copy inside every
+    // app would read as one skill per app.
+    var own = app.skills;
+    var skills = element("section", "app-sec");
+    skills.appendChild(element("h3", "", "Its skills"));
+    if (own === null) {
+      skills.appendChild(element("p", "note", "Cannot say: this process has no deepnest home."));
+    } else if (own) {
+      if (own.loaded && own.loaded.length) {
+        var ownList = element("ul", "agent-list");
+        own.loaded.forEach(function (skill) {
+          var item = element("li");
+          item.appendChild(element("span", "an", skill.name));
+          item.appendChild(element("span", "ad", skill.description || ""));
+          ownList.appendChild(item);
+        });
+        skills.appendChild(ownList);
+      } else {
+        // Where it looked, because the next thing the reader does is put a skill there.
+        skills.appendChild(
+          element(
+            "p",
+            "note",
+            "None of its own in " + (own.root || "its skills directory") + " — it uses the user's."
+          )
+        );
+      }
+      // Refusals sit beside the loaded ones rather than in place of them: the others still load,
+      // and an empty list next to a full one is "your skill has a typo", not "no skills yet".
+      (own.skipped || []).forEach(function (entry) {
+        skills.appendChild(element("p", "note bad", entry.path + " — " + entry.reason));
+      });
+    }
+    body.appendChild(skills);
+
     // What it last said. `null` is an app that has never run — a different fact from a log that
     // exists and is empty, and the page says which of the two it has.
     var last = element("section", "app-sec");
