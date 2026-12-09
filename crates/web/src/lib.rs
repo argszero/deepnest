@@ -516,7 +516,8 @@ const PAGE: &str = r#"<!doctype html>
       <code>~/.deepnest/skills/&lt;name&gt;/SKILL.md</code> or as one Markdown file beside it. A skill
       an <em>app</em> carries at <code>&lt;app&gt;/.agent/skills/</code> is not in this list: this
       page belongs to no app, and one list of every app's skills would say each of them applies
-      everywhere.</p>
+      everywhere. Each app's own are in that app's object in the list above, together with the ones
+      it could not use and why.</p>
     </div>
   </section>
 
@@ -857,6 +858,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_apps_own_skills_and_its_refusals_are_on_its_own_object() {
+        // A refused skill is one the agent silently does not get, so the app's object is where "why
+        // does my app's skill do nothing" has to be answerable — and the user's skills stay in the
+        // page's own section rather than being copied into every app.
+        assert!(
+            SCRIPT.contains(r#""Its skills""#),
+            "the app's object does not name the section: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("own.skipped || []"),
+            "the refusals are not drawn beside the loaded skills: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("own === null"),
+            "an app whose skills cannot be read is drawn as one with none: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("own.root ||"),
+            "the empty list does not say where it looked: {SCRIPT}"
+        );
+    }
+
     /// One `:root` block's custom properties, as declared.
     ///
     /// Reads the stylesheet rather than a copy of it, so the values this file is measured against
@@ -1100,8 +1124,9 @@ mod tests {
 
     #[test]
     fn the_page_says_which_skills_it_does_not_list() {
-        // The panel belongs to no app, so it reads the user's skills only. A page that stayed
-        // silent about that would make "my app's skill does not show up" the next bug report.
+        // The panel belongs to no app, so this list is the user's skills only, and it says so. An
+        // app's own are on that app's object instead; what the page must never do is leave a reader
+        // holding neither.
         let page = page(&panel());
         assert!(page.contains("is not in this list"), "{page}");
         assert!(page.contains(".agent/skills/"), "{page}");

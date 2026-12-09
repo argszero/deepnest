@@ -108,6 +108,12 @@ That page belongs to no app, so it lists the **user's** skills only. An app's ow
 `<app>/.agent/skills/` is not there: one list of every app's skills would say each of them applies
 everywhere.
 
+An app's own skills are checked in the app. `GET /api/apps` carries a `skills` field for each app —
+the root it read, the skills that loaded, and every entry it refused with a reason — and the panel
+shows the same thing in that app's expanded detail. That is the place that answers "my app's skill
+does nothing": the agent is given the ones that loaded and told nothing about the rest, so a typo
+in an app's own skill is visible there and nowhere else.
+
 ## A worked example
 
 A skill that carries a script it wants run:

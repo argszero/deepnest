@@ -97,6 +97,11 @@ skill 有笔误」；这与「还没有任何 skill」是两句话。
 那一页不属于任何 app，所以只列**用户的** skill。app 自己在 `<app>/.agent/skills/` 下的 skill
 不在其中：把所有 app 的 skill 合成一张表，等于宣称每一个都处处适用。
 
+app 自己的 skill 要在 app 里查。`GET /api/apps` 为每个 app 带一个 `skills` 字段 —— 它读的根目录、
+加载成功的 skill、以及每一个被拒绝的条目和原因 —— 面板里那个 app 展开后的对象显示同样的东西。
+「app 的 skill 好像没起作用」就是那里答的：加载成功的那些交给了 agent，其余的一句都没说，所以
+app 自己 skill 里的笔误只在那一处看得见。
+
 ## 一个完整的例子
 
 一个带上脚本、并希望脚本被执行的 skill：
