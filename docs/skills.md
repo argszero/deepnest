@@ -22,6 +22,12 @@ needs a different `notes` skill should not have to rename yours. A root that doe
 error — first run has not created one yet, and refusing to start would make the first thing a new
 user sees a failure.
 
+An app's agent can also name directories of its own. `[[agent]] skills` in `deepnest.toml` holds
+them, one path each, read relative to the app's directory unless it is absolute — for a skill two
+apps share, or one that lives somewhere else on your machine. They are read **after** the two roots
+above, so where two of them declare one name the later one is what that agent gets. The panel lists
+those directories with the app, under "Its skills", together with anything it refused there.
+
 ## Two layouts, and which wins
 
 Both are spellings of the same thing:

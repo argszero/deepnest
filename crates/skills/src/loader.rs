@@ -183,6 +183,30 @@ pub fn load_many(home: &Path, app: Option<&Path>, extra: &[PathBuf]) -> Loaded {
     loaded
 }
 
+/// The directories an app names in its `[[agent]] skills` lists, as paths.
+///
+/// A declaration is read relative to the app's own directory unless it is absolute, which is the
+/// whole rule. It is stated here, in one place, because two callers need it: the turn that runs the
+/// agent and the listing that reports what the app carries. A copy in each is how the two come to
+/// disagree about where a skill lives — and the disagreement is invisible, because each answers
+/// only its own caller.
+///
+/// Names are kept in the caller's order and nothing is deduplicated here: two agents may name one
+/// directory, and it is the caller that knows whether that is one entry or two.
+pub fn resolve_extra(app: &Path, declared: &[String]) -> Vec<PathBuf> {
+    declared
+        .iter()
+        .map(|extra| {
+            let path = Path::new(extra);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                app.join(path)
+            }
+        })
+        .collect()
+}
+
 /// Read one root, resolving its own collisions as it goes.
 fn scan(
     root: &Path,
@@ -523,6 +547,45 @@ mod tests {
         assert_eq!(loaded.get("browser").unwrap().path, nested);
         assert_eq!(loaded.get("notes").unwrap().source, Source::User);
         assert_eq!(loaded.get("browser").unwrap().source, Source::App);
+    }
+
+    #[test]
+    fn a_declaration_is_read_relative_to_the_app_unless_it_is_absolute() {
+        let app = Path::new("/home/someone/.deepnest/apps/notes");
+        let roots = resolve_extra(
+            app,
+            &["../shared-skills".to_string(), "/opt/skills".to_string()],
+        );
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from("/home/someone/.deepnest/apps/notes/../shared-skills"),
+                PathBuf::from("/opt/skills"),
+            ]
+        );
+        // Nothing declared is no roots at all, not the app's own: the two conventional roots come
+        // from `load_many`, and a caller given both would load this app's skills twice.
+        assert!(resolve_extra(app, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_declared_directory_is_read_after_the_apps_own_and_wins_a_collision() {
+        // Measured, and stated in the guide because it is the rule a person writing a manifest
+        // acts on: roots are read in order and a later root replaces an earlier one's skill of the
+        // same name, which is the same rule that makes an app's skill shadow the user's.
+        let scratch = Scratch::new("declared-later");
+        scratch.app_skill("notes", "notes", "This app's");
+        let shared = scratch.home().join("shared-skills");
+        std::fs::create_dir_all(shared.join("notes")).unwrap();
+        std::fs::write(
+            shared.join("notes").join(SKILL_FILE),
+            "---\nname: notes\ndescription: The shared one\n---\n\nBody.\n",
+        )
+        .unwrap();
+
+        let loaded = load_many(&scratch.home(), Some(&scratch.app()), &[shared]);
+        assert_eq!(loaded.get("notes").unwrap().description, "The shared one");
+        assert_eq!(loaded.get("notes").unwrap().source, Source::App);
     }
 
     #[test]
