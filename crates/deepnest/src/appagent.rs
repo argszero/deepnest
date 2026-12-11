@@ -584,16 +584,10 @@ fn build(
         .unwrap_or_default();
 
     // The app's skills, the user's, and whatever the manifest names — as directories, because a
-    // skill is a local file and "local or remote" is not a distinction this makes.
-    let mut skill_roots: Vec<PathBuf> = Vec::new();
-    for extra in &spec.skills {
-        let path = Path::new(extra);
-        skill_roots.push(if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            app_dir.join(path)
-        });
-    }
+    // skill is a local file and "local or remote" is not a distinction this makes. The rule that
+    // turns a declaration into a path lives in the loader, because the listing resolves the same
+    // declarations to report them and two copies of it would drift.
+    let skill_roots = deepnest_skills::resolve_extra(app_dir, &spec.skills);
     let skills = deepnest_skills::load_many(home, Some(app_dir), &skill_roots);
     let skills: Vec<(String, String, String)> = skills
         .skills

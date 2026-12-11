@@ -305,22 +305,36 @@
     if (own === null) {
       skills.appendChild(element("p", "note", "Cannot say: this process has no deepnest home."));
     } else if (own) {
-      if (own.loaded && own.loaded.length) {
-        var ownList = element("ul", "agent-list");
-        own.loaded.forEach(function (skill) {
-          var item = element("li");
-          item.appendChild(element("span", "an", skill.name));
-          item.appendChild(element("span", "ad", skill.description || ""));
-          ownList.appendChild(item);
+      // The directories its agents name in the manifest, read after `.agent/skills/`. They belong
+      // on this object because they are the other place this app's skills come from — and because
+      // the turn that builds the app never reads them, so nothing else on this page would show the
+      // agent's own directory at all.
+      var declared = own.declared || [];
+      function skillItem(skill) {
+        var item = element("li");
+        item.appendChild(element("span", "an", skill.name));
+        item.appendChild(element("span", "ad", skill.description || ""));
+        return item;
+      }
+      function skillList(of) {
+        var ul = element("ul", "agent-list");
+        of.forEach(function (skill) {
+          ul.appendChild(skillItem(skill));
         });
-        skills.appendChild(ownList);
+        return ul;
+      }
+      if (own.loaded && own.loaded.length) {
+        skills.appendChild(skillList(own.loaded));
       } else {
-        // Where it looked, because the next thing the reader does is put a skill there.
+        // Where it looked, because the next thing the reader does is put a skill there. Once an
+        // agent names a directory of its own, "it uses the user's" is not true, so it is not said.
         skills.appendChild(
           element(
             "p",
             "note",
-            "None of its own in " + (own.root || "its skills directory") + " — it uses the user's."
+            "None of its own in " +
+              (own.root || "its skills directory") +
+              (declared.length ? "." : " — it uses the user's.")
           )
         );
       }
@@ -328,6 +342,22 @@
       // and an empty list next to a full one is "your skill has a typo", not "no skills yet".
       (own.skipped || []).forEach(function (entry) {
         skills.appendChild(element("p", "note bad", entry.path + " — " + entry.reason));
+      });
+      declared.forEach(function (extra) {
+        var who = (extra.agents || []).join(", ");
+        skills.appendChild(
+          element(
+            "p",
+            "note",
+            (who ? who + " also reads " : "Also read: ") + (extra.path || extra.declared)
+          )
+        );
+        if (extra.loaded && extra.loaded.length) {
+          skills.appendChild(skillList(extra.loaded));
+        }
+        (extra.skipped || []).forEach(function (entry) {
+          skills.appendChild(element("p", "note bad", entry.path + " — " + entry.reason));
+        });
       });
     }
     body.appendChild(skills);

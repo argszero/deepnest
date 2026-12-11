@@ -1167,7 +1167,7 @@ impl Router {
                             // user's by design.
                             entry.insert(
                                 "skills".to_string(),
-                                app_skills(home.as_deref(), &app.dir),
+                                app_skills(home.as_deref(), app),
                             );
                             // The last lines it wrote when it ran, so a failed object carries its
                             // own evidence instead of pointing at a file the reader has to open in
@@ -2695,26 +2695,58 @@ fn started(slug: &Slug, outcome: Result<State, StartError>) -> Response {
     }
 }
 
-/// One app's own skills, and the entries the loader refused, as its listing entry says them.
+/// One app's own skills, the entries the loader refused, and the directories its agents name, as
+/// its listing entry says them.
 ///
-/// The app's own root only: `~/.deepnest/skills/` is the user's, is on the panel's Skills section
-/// already, and a copy of it inside every app would read as one skill per app. What is here is what
-/// the app itself carries.
+/// The app's own root comes first: `~/.deepnest/skills/` is the user's, is on the panel's Skills
+/// section already, and a copy of it inside every app would read as one skill per app. What is here
+/// is what the app itself carries.
 ///
-/// The refusal list is the reason this exists. `crates/skills` reports what it cannot use rather
-/// than dropping it, and the two prompt builders that load an app's skills take the loaded ones and
-/// throw the rest away — so a typo in an app's own skill used to cost the agent that skill with
-/// nothing anywhere saying why. A refused entry is not a broken skill: the others still load, and
-/// this is a second list beside theirs rather than an error in place of them.
+/// The directories its agents name in `deepnest.toml` are reported too, and they have to be:
+/// `[[agent]] skills` is a field of the *agent*, so the turn that builds the app never reads it,
+/// and a report that stopped at `.agent/skills/` would answer "None of its own" for an app whose
+/// agent is reading a shared directory. A reader would then move a working skill, or give up on one
+/// that already works. Each declaration is resolved by the same function the turn uses
+/// ([`deepnest_skills::resolve_extra`]), so this cannot disagree with what the agent gets.
+///
+/// The refusal list is the reason the field exists at all. `crates/skills` reports what it cannot
+/// use rather than dropping it, and the prompt builders take the loaded ones and throw the rest
+/// away — so a typo in a skill used to cost the agent that skill with nothing anywhere saying why.
+/// A refused entry is not a broken skill: the others still load, and this is a second list beside
+/// theirs rather than an error in place of them.
 ///
 /// `None` is "cannot say", which is what no home means here, and a different fact from an app that
 /// carries no skills of its own.
-fn app_skills(home: Option<&Path>, app: &Path) -> Value {
+fn app_skills(home: Option<&Path>, app: &deepnest_apps::App) -> Value {
     let Some(home) = home else {
         return Value::Null;
     };
-    let root = deepnest_skills::app_root(app);
-    let loaded = deepnest_skills::load(home, Some(app));
+    let dir = &app.dir;
+    let root = deepnest_skills::app_root(dir);
+    let loaded = deepnest_skills::load(home, Some(dir));
+
+    // Each named directory once, with every agent that named it: two agents may point at one
+    // shared directory, and a report that listed it twice would read as two directories.
+    let mut declared: Vec<(String, PathBuf, Vec<String>)> = Vec::new();
+    for agent in &app.manifest.agents {
+        let paths = deepnest_skills::resolve_extra(dir, &agent.skills);
+        for (written, path) in agent.skills.iter().zip(paths) {
+            match declared.iter_mut().find(|(_, known, _)| *known == path) {
+                Some((_, _, agents)) => {
+                    if !agents.contains(&agent.name) {
+                        agents.push(agent.name.clone());
+                    }
+                }
+                None => declared.push((written.clone(), path, vec![agent.name.clone()])),
+            }
+        }
+    }
+    // One read for every declared directory, which is the call the turn makes with the same roots —
+    // so what this says an agent gets and what it is given are one answer rather than two that
+    // look alike.
+    let extra_roots: Vec<PathBuf> = declared.iter().map(|(_, path, _)| path.clone()).collect();
+    let extra = deepnest_skills::load_many(home, Some(dir), &extra_roots);
+
     json!({
         "root": root.display().to_string(),
         "loaded": loaded
@@ -2723,11 +2755,7 @@ fn app_skills(home: Option<&Path>, app: &Path) -> Value {
             // The user's skills come back from the same call, and they win a name collision, so
             // the source is what separates this app's own from the ones it merely shares.
             .filter(|skill| skill.source == deepnest_skills::Source::App)
-            .map(|skill| json!({
-                "name": skill.name,
-                "description": skill.description,
-                "path": skill.path.display().to_string(),
-            }))
+            .map(skill_fields)
             .collect::<Vec<_>>(),
         "skipped": loaded
             .skipped
@@ -2735,11 +2763,54 @@ fn app_skills(home: Option<&Path>, app: &Path) -> Value {
             // A root that cannot be read is reported against the root itself, so this covers both
             // an entry that is not a skill and a `.agent/skills` that would not open.
             .filter(|skipped| skipped.path.starts_with(&root))
-            .map(|skipped| json!({
-                "path": skipped.path.display().to_string(),
-                "reason": skipped.reason,
-            }))
+            .map(skipped_fields)
             .collect::<Vec<_>>(),
+        "declared": declared
+            .iter()
+            .map(|(written, path, agents)| {
+                json!({
+                    // Both spellings, because they answer different questions: what the manifest
+                    // said, and where that turned out to be.
+                    "declared": written,
+                    "path": path.display().to_string(),
+                    "agents": agents,
+                    // A directory holds its own skills and its own refusals, and both are attributed
+                    // by path: one read covers every declaration, so the prefix is what says which.
+                    "loaded": extra
+                        .skills
+                        .iter()
+                        .filter(|skill| skill.path.starts_with(path))
+                        .map(skill_fields)
+                        .collect::<Vec<_>>(),
+                    "skipped": extra
+                        .skipped
+                        .iter()
+                        .filter(|skipped| skipped.path.starts_with(path))
+                        .map(skipped_fields)
+                        .collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// One skill, as every list in this file says it: name, one line, and where it lives.
+///
+/// Three lists carry skills now, and a fourth spelling of the shape is how the page comes to draw a
+/// field an answer does not send.
+fn skill_fields(skill: &deepnest_skills::Skill) -> Value {
+    json!({
+        "name": skill.name,
+        "description": skill.description,
+        "path": skill.path.display().to_string(),
+    })
+}
+
+/// One refused entry, by path and reason.
+fn skipped_fields(skipped: &deepnest_skills::Skipped) -> Value {
+    json!({
+        "path": skipped.path.display().to_string(),
+        "reason": skipped.reason,
     })
 }
 
@@ -3454,6 +3525,75 @@ mod tests {
             .find(|app| app["slug"] == slug)
             .unwrap_or_else(|| panic!("{slug} is not in {listing}"))
             .clone()
+    }
+
+    #[test]
+    fn a_directory_an_apps_agent_declares_is_reported_with_the_app() {
+        // `[[agent]] skills` is a field of the agent, so the turn that builds the app never reads
+        // it. A report that stopped at `.agent/skills/` therefore said "None of its own" about an
+        // app whose agent was reading a shared directory — the silence the per-app report was
+        // added to remove, one layer down.
+        let scratch = Scratch::new("app-declared-skills");
+        let mut manifest = deepnest_apps::Manifest::new("Notes");
+        manifest.agents.push(deepnest_apps::manifest::AgentSpec {
+            name: "worker".to_string(),
+            workdir: None,
+            prompt: None,
+            skills: vec!["../shared-skills".to_string()],
+            tools: None,
+        });
+        manifest.save(&scratch.apps().join("notes")).unwrap();
+
+        // One skill in the directory the agent names, and one entry there the loader refuses. The
+        // declaration is relative to the app's own directory, so `../shared-skills` is the directory
+        // beside it: `apps/shared-skills`.
+        let shared = scratch.apps().join("shared-skills");
+        std::fs::create_dir_all(shared.join("shared-notes")).unwrap();
+        std::fs::write(
+            shared
+                .join("shared-notes")
+                .join(deepnest_skills::SKILL_FILE),
+            "---\nname: shared-notes\ndescription: Shared by two apps.\n---\n\nBody.\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(shared.join("half-made")).unwrap();
+
+        let router = supervised(&scratch);
+        let listing = body(&router.respond(&authorized_get("/api/apps")).complete());
+        let app = listed(&listing, "notes");
+        let skills = &app["skills"];
+
+        // Its own root holds nothing, which is now a fact about one directory rather than a claim
+        // about the app.
+        assert_eq!(skills["loaded"].as_array().unwrap().len(), 0, "{listing}");
+        let declared = skills["declared"].as_array().expect("no declared list");
+        assert_eq!(declared.len(), 1, "{listing}");
+        assert_eq!(declared[0]["declared"], "../shared-skills", "{listing}");
+        // The resolution is lexical, exactly as the turn resolves it: `..` is kept rather than
+        // collapsed, so what the page names and what the agent's prompt names are one string.
+        assert_eq!(
+            declared[0]["path"],
+            scratch
+                .apps()
+                .join("notes")
+                .join("../shared-skills")
+                .display()
+                .to_string(),
+            "{listing}"
+        );
+        assert_eq!(declared[0]["agents"][0], "worker", "{listing}");
+        let names: Vec<&str> = declared[0]["loaded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|skill| skill["name"].as_str())
+            .collect();
+        assert_eq!(names, ["shared-notes"], "{listing}");
+        assert_eq!(
+            declared[0]["skipped"].as_array().unwrap().len(),
+            1,
+            "a refusal in a declared directory is not reported: {listing}"
+        );
     }
 
     #[test]

@@ -879,6 +879,16 @@ mod tests {
             SCRIPT.contains("own.root ||"),
             "the empty list does not say where it looked: {SCRIPT}"
         );
+        // A directory an agent names is the other place this app's skills come from, and the only
+        // place the page shows it: the turn that builds the app never reads those declarations.
+        assert!(
+            SCRIPT.contains("own.declared || []"),
+            "the directories an app's agents name are not on its object: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("also reads"),
+            "nothing says which agent reads a declared directory: {SCRIPT}"
+        );
     }
 
     /// One `:root` block's custom properties, as declared.
