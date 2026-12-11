@@ -28,6 +28,11 @@ apps share, or one that lives somewhere else on your machine. They are read **af
 above, so where two of them declare one name the later one is what that agent gets. The panel lists
 those directories with the app, under "Its skills", together with anything it refused there.
 
+**A directory you named that is not there is reported too.** That is the difference between the two
+roots above and this one: nobody's first run was going to create a path you wrote down, so an
+absence there is a typo or a directory that moved, and it comes back as a refusal instead of as a
+directory that happens to be empty.
+
 ## Two layouts, and which wins
 
 Both are spellings of the same thing:
