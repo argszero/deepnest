@@ -3597,6 +3597,42 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_directory_that_is_not_there_is_a_refusal_on_the_app() {
+        // The panel draws each declared directory's skills and its refusals under "Its skills", so
+        // a path that was never created read as a directory that happens to be empty — and only one
+        // of those two readings sends anyone back to their own manifest.
+        let scratch = Scratch::new("app-declared-missing");
+        let mut manifest = deepnest_apps::Manifest::new("Notes");
+        manifest.agents.push(deepnest_apps::manifest::AgentSpec {
+            name: "worker".to_string(),
+            workdir: None,
+            prompt: None,
+            skills: vec!["../never-created".to_string()],
+            tools: None,
+        });
+        manifest.save(&scratch.apps().join("notes")).unwrap();
+
+        let router = supervised(&scratch);
+        let listing = body(&router.respond(&authorized_get("/api/apps")).complete());
+        let app = listed(&listing, "notes");
+        let declared = app["skills"]["declared"]
+            .as_array()
+            .expect("no declared list");
+        assert_eq!(declared.len(), 1, "{listing}");
+
+        // One refusal, against the directory that was named rather than against the app's own root.
+        let skipped = declared[0]["skipped"].as_array().unwrap();
+        assert_eq!(
+            skipped.len(),
+            1,
+            "a declared directory that is not there is reported nowhere: {listing}"
+        );
+        assert_eq!(skipped[0]["path"], declared[0]["path"], "{listing}");
+        let reason = skipped[0]["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("not there"), "{listing}");
+    }
+
+    #[test]
     fn an_apps_own_skills_and_the_ones_it_wrote_wrongly_are_both_in_its_listing_entry() {
         // The reason the field exists: both prompt builders that load an app's skills take the
         // loaded ones and drop the rest, so before this a typo in an app's own skill made the agent

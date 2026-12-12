@@ -153,6 +153,12 @@ pub fn load(home: &Path, app: Option<&Path>) -> Loaded {
 /// no local/remote distinction here: a skill is a file on this machine, and a caller either knows
 /// its directory or does not.
 ///
+/// **A named directory that is not there is reported; a conventional root that is not there is
+/// not.** The two differ in who made the claim: `~/.deepnest/skills` is a place this program looks,
+/// so its absence is a first run, while `extra` is a path somebody wrote down in a manifest, and
+/// one that is not there is a typo or a directory that has moved. Staying silent about both leaves
+/// those two facts looking alike, and only one of them gives the user something to do.
+///
 /// Precedence is the order of the roots, first wins: the user's skills, then the app's, then the
 /// caller's in the order given. That order is stated here because it is the whole of what decides
 /// which of two skills with one name an agent sees, and it should be readable in one place rather
@@ -161,21 +167,23 @@ pub fn load_many(home: &Path, app: Option<&Path>, extra: &[PathBuf]) -> Loaded {
     let mut loaded = Loaded::default();
     let mut by_name: BTreeMap<String, Skill> = BTreeMap::new();
 
-    let mut roots: Vec<(PathBuf, Source)> = vec![(user_root(home), Source::User)];
+    // A root, what it is for, and whether a caller named it. That last flag is the whole of what
+    // separates a first run from a path somebody wrote down that is not there.
+    let mut roots: Vec<(PathBuf, Source, bool)> = vec![(user_root(home), Source::User, false)];
     // A replaced placeholder rather than an `if`: the loop then has no second shape.
     roots.push(match app {
-        Some(app) => (app_root(app), Source::App),
-        None => (PathBuf::new(), Source::App),
+        Some(app) => (app_root(app), Source::App, false),
+        None => (PathBuf::new(), Source::App, false),
     });
     for root in extra {
-        roots.push((root.clone(), Source::App));
+        roots.push((root.clone(), Source::App, true));
     }
 
-    for (root, source) in roots {
+    for (root, source, named) in roots {
         if root.as_os_str().is_empty() {
             continue;
         }
-        scan(&root, source, &mut by_name, &mut loaded.skipped);
+        scan(&root, source, named, &mut by_name, &mut loaded.skipped);
     }
 
     loaded.skills = by_name.into_values().collect();
@@ -208,15 +216,38 @@ pub fn resolve_extra(app: &Path, declared: &[String]) -> Vec<PathBuf> {
 }
 
 /// Read one root, resolving its own collisions as it goes.
+///
+/// `named` is whether a caller wrote this root down rather than this program looking there by
+/// convention, and it decides exactly one thing: a root that is not there is a refusal when it was
+/// named, and silence when it was not.
 fn scan(
     root: &Path,
     source: Source,
+    named: bool,
     by_name: &mut BTreeMap<String, Skill>,
     skipped: &mut Vec<Skipped>,
 ) {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // Nothing at a path somebody wrote down is a claim that did not hold, and it is the
+            // only one of the two absences a user can act on: the other is a root this program was
+            // always going to have to create on first use.
+            if named {
+                skipped.push(Skipped {
+                    path: root.to_path_buf(),
+                    // `concat!` rather than a line continuation: a `\` at the end of a line
+                    // inside a string is invisible in the source, and one that survives into the
+                    // value is a run of spaces in the middle of a sentence the page shows.
+                    reason: concat!(
+                        "this directory is named in a `skills` list and is not there — a typo, ",
+                        "or one that has not been created yet"
+                    )
+                    .to_string(),
+                });
+            }
+            return;
+        }
         Err(error) => {
             skipped.push(Skipped {
                 path: root.to_path_buf(),
@@ -532,6 +563,34 @@ mod tests {
         let scratch = Scratch::new("missing");
         let loaded = load(&scratch.home(), Some(&scratch.app()));
         assert!(loaded.is_empty());
+        assert!(loaded.skipped.is_empty(), "{:?}", loaded.skipped);
+    }
+
+    #[test]
+    fn a_named_directory_that_is_not_there_is_reported_and_a_conventional_root_is_not() {
+        // The two absences look identical on disk and mean different things: `~/.deepnest/skills`
+        // is where this program looks, so its absence is a first run, while a directory an agent
+        // names in `deepnest.toml` is a claim somebody made, and one that is not there is a typo or
+        // a directory that moved. Silence about the second leaves the user nothing to act on.
+        let scratch = Scratch::new("declared-missing");
+        let absent = scratch.app().join("../shared-skills");
+        let named = std::slice::from_ref(&absent);
+
+        let loaded = load_many(&scratch.home(), Some(&scratch.app()), named);
+        // Neither conventional root exists either, and there is still exactly one line to read.
+        assert!(loaded.skills.is_empty());
+        assert_eq!(loaded.skipped.len(), 1, "{:?}", loaded.skipped);
+        assert_eq!(loaded.skipped[0].path, absent);
+        assert!(
+            loaded.skipped[0].reason.contains("not there"),
+            "{:?}",
+            loaded.skipped[0]
+        );
+
+        // A named root that is there says nothing: a working declaration stays out of the list of
+        // problems, which is what makes that list worth reading.
+        fs::create_dir_all(&absent).unwrap();
+        let loaded = load_many(&scratch.home(), Some(&scratch.app()), named);
         assert!(loaded.skipped.is_empty(), "{:?}", loaded.skipped);
     }
 
