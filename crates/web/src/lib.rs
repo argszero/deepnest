@@ -859,6 +859,26 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_workdir_that_is_not_a_directory_is_drawn_on_the_agent() {
+        // `workdir` is the one path a manifest declares that the panel said nothing about: the
+        // absence surfaced as a `409` on a turn, long after the spelling was typed. Both fields are
+        // asserted because they answer different questions — where the manifest said, and where
+        // that turned out to be.
+        assert!(
+            SCRIPT.contains("where.is_directory"),
+            "a declared workdir is drawn without saying whether it is there: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("where.path || where.declared"),
+            "the report names one spelling where the reader needs the other: {SCRIPT}"
+        );
+        assert!(
+            SCRIPT.contains("fix `workdir` in the app's deepnest.toml"),
+            "the report says something is wrong without saying what to do: {SCRIPT}"
+        );
+    }
+
+    #[test]
     fn an_apps_own_skills_and_its_refusals_are_on_its_own_object() {
         // A refused skill is one the agent silently does not get, so the app's object is where "why
         // does my app's skill do nothing" has to be answerable — and the user's skills stay in the

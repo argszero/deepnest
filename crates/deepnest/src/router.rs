@@ -1157,6 +1157,10 @@ impl Router {
                                         "name": agent.name,
                                         "duty": agent_duty(agent),
                                         "tools": agent.tools,
+                                        // Where it said it works, and whether that is a
+                                        // directory. Null is "declared nothing", which is the
+                                        // app's own directory and nothing to report.
+                                        "workdir": agent_workdir(&app.dir, agent),
                                     }))
                                     .collect::<Vec<_>>()),
                             );
@@ -2604,6 +2608,30 @@ fn agent_duty(agent: &deepnest_apps::manifest::AgentSpec) -> String {
     }
 }
 
+/// Where an agent declared it works, and whether that is a directory, as the app's object says it.
+///
+/// `null` is an agent that declared nothing, and it works in the app's own directory — a directory
+/// that exists because the app is in it, so there is nothing to report. Both spellings are carried
+/// for the reason [`app_skills`] carries both: what the manifest said, and where that turned out to
+/// be, which are the two questions a reader asks in that order.
+///
+/// The path comes from [`deepnest_apps::manifest::AgentSpec::workdir_path`], the call the turn makes
+/// too, so "not a directory here" and the turn's `409` cannot name different paths.
+fn agent_workdir(app_dir: &Path, agent: &deepnest_apps::manifest::AgentSpec) -> Value {
+    let Some(declared) = &agent.workdir else {
+        return Value::Null;
+    };
+    let path = agent.workdir_path(app_dir);
+    json!({
+        "declared": declared,
+        "path": path.display().to_string(),
+        // A path that was never created and a file where a directory was meant read the same to
+        // the turn — both are "not a directory" — and this is the reading that keeps them together
+        // while still saying which path is meant.
+        "is_directory": path.is_dir(),
+    })
+}
+
 /// Which conversation a request is about, if it names one.
 ///
 /// A topic is a slug because it becomes a directory name under `<home>/agent/`: an app's own slug
@@ -3630,6 +3658,64 @@ mod tests {
         assert_eq!(skipped[0]["path"], declared[0]["path"], "{listing}");
         let reason = skipped[0]["reason"].as_str().unwrap_or_default();
         assert!(reason.contains("not there"), "{listing}");
+    }
+
+    #[test]
+    fn a_declared_workdir_that_is_not_a_directory_is_reported_on_the_agent() {
+        // `workdir` is the other path a manifest declares, and its only report used to be the
+        // turn's `409` — which arrives long after the person who typed the spelling stopped
+        // looking at it. The declared skill directories next to it are reported on the app; this is
+        // the same clause of the same table.
+        let scratch = Scratch::new("app-workdir");
+        let app_dir = scratch.apps().join("notes");
+        let agent = |name: &str, workdir: Option<&str>| deepnest_apps::manifest::AgentSpec {
+            name: name.to_string(),
+            workdir: workdir.map(str::to_string),
+            prompt: None,
+            skills: Vec::new(),
+            tools: None,
+        };
+        let mut manifest = deepnest_apps::Manifest::new("Notes");
+        // Three readings one object has to tell apart: nothing declared, declared and there,
+        // declared and not there.
+        manifest.agents.push(agent("absent", None));
+        manifest.agents.push(agent("there", Some("drafts")));
+        manifest.agents.push(agent("missing", Some("nowhere")));
+        manifest.save(&app_dir).unwrap();
+        std::fs::create_dir_all(app_dir.join("drafts")).unwrap();
+
+        let router = supervised(&scratch);
+        let listing = body(&router.respond(&authorized_get("/api/apps")).complete());
+        let app = listed(&listing, "notes");
+        let agents = app["agents"].as_array().expect("no agents");
+
+        assert_eq!(agents.len(), 3, "{listing}");
+        // Declared nothing: the app's own directory, which exists because the app is in it.
+        assert!(
+            agents[0]["workdir"].is_null(),
+            "an agent that declared no workdir is reported as having one: {listing}"
+        );
+        assert_eq!(
+            agents[1]["workdir"]["path"],
+            app_dir.join("drafts").display().to_string(),
+            "a relative workdir is not resolved beside the app: {listing}"
+        );
+        assert_eq!(
+            agents[1]["workdir"]["is_directory"], true,
+            "a workdir that is there is reported as missing: {listing}"
+        );
+        // The one case this field exists for: the spelling is carried as written, and the resolved
+        // path says where the absence actually is.
+        assert_eq!(agents[2]["workdir"]["declared"], "nowhere", "{listing}");
+        assert_eq!(
+            agents[2]["workdir"]["path"],
+            app_dir.join("nowhere").display().to_string(),
+            "{listing}"
+        );
+        assert_eq!(
+            agents[2]["workdir"]["is_directory"], false,
+            "a declared workdir that is not a directory is reported nowhere: {listing}"
+        );
     }
 
     #[test]

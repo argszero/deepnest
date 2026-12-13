@@ -57,6 +57,11 @@ pub struct AgentSpec {
     /// it would be two of each.
     pub name: String,
     /// Where it works, relative to the app's directory or absolute. Absent is the app's directory.
+    ///
+    /// A spelling that turns out not to be a directory is reported on the app's own object in the
+    /// panel, and the turn still refuses it with a `409`. Both readings come from
+    /// [`AgentSpec::workdir_path`], so the report and the refusal cannot disagree about which path
+    /// they mean.
     pub workdir: Option<String>,
     /// What it is for, in the app's own words, appended to the agent prompt.
     ///
@@ -77,6 +82,33 @@ pub struct AgentSpec {
     /// The port is not written here because it is allocated per start and is different every run;
     /// this is a path, and deepnest joins it to the port it knows.
     pub tools: Option<String>,
+}
+
+impl AgentSpec {
+    /// Where this agent works, once the manifest's spelling is resolved against the app.
+    ///
+    /// Relative means "beside the app" and never "wherever deepnest was started", which is the
+    /// only reading that survives the process being launched from another directory. The resolution
+    /// is lexical — `..` is kept rather than collapsed — so the path the panel names and the path
+    /// the agent's prompt names are one string.
+    ///
+    /// One function rather than a copy per caller, because two callers read this declaration: the
+    /// turn, which fences the directory and refuses when it is not one, and the app's own listing
+    /// entry, which reports it. A second copy of these lines is how those two come to disagree
+    /// about which path a manifest meant.
+    pub fn workdir_path(&self, app_dir: &Path) -> PathBuf {
+        match &self.workdir {
+            Some(text) => {
+                let path = Path::new(text);
+                if path.is_absolute() {
+                    path.to_path_buf()
+                } else {
+                    app_dir.join(path)
+                }
+            }
+            None => app_dir.to_path_buf(),
+        }
+    }
 }
 
 /// The `[app]` table.
@@ -410,6 +442,31 @@ skills = ["../shared-skills"]
         assert_eq!(writer.workdir.as_deref(), Some("/tmp/drafts"));
         assert_eq!(writer.skills, vec!["../shared-skills".to_string()]);
         manifest.check(Path::new("/tmp/x")).unwrap();
+    }
+
+    #[test]
+    fn a_workdir_is_resolved_beside_the_app_and_an_absolute_one_is_left_alone() {
+        // One rule, called by the turn and by the app's listing entry. "Beside the app" is the only
+        // reading that survives the process being launched from another directory, and `..` is kept
+        // rather than collapsed so both callers name the same string.
+        let app = Path::new("/home/me/.deepnest/apps/notes");
+        let spec = |workdir: Option<&str>| AgentSpec {
+            name: "worker".to_string(),
+            workdir: workdir.map(str::to_string),
+            prompt: None,
+            skills: Vec::new(),
+            tools: None,
+        };
+        assert_eq!(spec(None).workdir_path(app), app);
+        assert_eq!(spec(Some("drafts")).workdir_path(app), app.join("drafts"));
+        assert_eq!(
+            spec(Some("../shared")).workdir_path(app),
+            app.join("../shared")
+        );
+        assert_eq!(
+            spec(Some("/tmp/drafts")).workdir_path(app),
+            Path::new("/tmp/drafts")
+        );
     }
 
     #[test]
