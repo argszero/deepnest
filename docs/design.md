@@ -351,6 +351,9 @@ person typing in a panel. The shape is four pieces:
   skill directories) and `tools` (where the app serves its own MCP endpoint, usually `/mcp`).
   `create` writes one of these into every new app, named to match the constant its own code calls,
   because an app whose first turn is refused for a name nobody declared is an app that looks broken.
+  A `workdir` that is not a directory is reported on the app's own object, under the agents that
+  declared it, while the turn keeps refusing that turn with a `409`: the person who typed the
+  spelling reads it on the page they typed it for, and the refusal stays as the backstop.
 - **The app calls `POST /api/apps/<slug>/agent` with the ticket deepnest started it with.** Three
   environment variables are the whole of what it needs: `DEEPNEST_URL`, `DEEPNEST_APP_TICKET` and
   `DEEPNEST_APP_SLUG`. The ticket ([`ticket`]) is minted per app per start and opens exactly three

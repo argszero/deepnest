@@ -289,6 +289,26 @@
         list.appendChild(item);
       });
       agents.appendChild(list);
+      // Where each of them said it works, when that is not somewhere that exists. The turn refuses
+      // such a turn with a 409, so this is the same fact arriving while the person who wrote the
+      // manifest is still looking at the page — the reason a declared skill directory that is not
+      // there is drawn here too rather than only at failure time.
+      app.agents.forEach(function (agent) {
+        var where = agent.workdir;
+        if (!where || where.is_directory) {
+          return;
+        }
+        agents.appendChild(
+          element(
+            "p",
+            "note bad",
+            agent.name +
+              " works in " +
+              (where.path || where.declared) +
+              ", which is not a directory. Create it, or fix `workdir` in the app's deepnest.toml."
+          )
+        );
+      });
     } else {
       agents.appendChild(element("p", "note", "None declared in its manifest."));
     }

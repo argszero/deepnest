@@ -542,18 +542,10 @@ fn build(
     let paths = conversation(app_dir, name, session_key)?;
 
     // Where it works: the manifest's `workdir`, resolved against the app's own directory so a
-    // relative path means "beside the app" and never "wherever deepnest was started".
-    let workdir: PathBuf = match &spec.workdir {
-        Some(text) => {
-            let path = Path::new(text);
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                app_dir.join(path)
-            }
-        }
-        None => app_dir.to_path_buf(),
-    };
+    // relative path means "beside the app" and never "wherever deepnest was started". The app's
+    // listing entry resolves the same declaration through the same call, so this refusal and the
+    // report on the app's object are about one path.
+    let workdir: PathBuf = spec.workdir_path(app_dir);
     if !workdir.is_dir() {
         return Err(failed(
             409,
